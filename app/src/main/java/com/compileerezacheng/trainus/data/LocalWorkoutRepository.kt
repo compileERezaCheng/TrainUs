@@ -1,0 +1,172 @@
+package com.compileerezacheng.trainus.data
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import androidx.core.database.sqlite.transaction
+import com.compileerezacheng.trainus.domain.CompletedWorkout
+import com.compileerezacheng.trainus.domain.Exercise
+import com.compileerezacheng.trainus.domain.ExerciseSet
+import com.compileerezacheng.trainus.domain.MuscleGroup
+import com.compileerezacheng.trainus.domain.User
+import com.compileerezacheng.trainus.domain.WorkoutSession
+import com.compileerezacheng.trainus.domain.repository.WorkoutRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Stores the active session and completed workouts in the app's private database. */
+internal class LocalWorkoutRepository(
+    context: Context,
+    private val databaseName: String = "workouts.db",
+) : WorkoutRepository {
+    private val appContext = context.applicationContext
+
+    override suspend fun getActiveWorkout(userId: String): WorkoutSession? = database {
+        findActiveWorkout(userId)
+    }
+
+    override suspend fun startOrResumeWorkout(user: User): WorkoutSession = database {
+        transaction {
+            findActiveWorkout(user.id) ?: WorkoutSession.start(user).also { workout ->
+                execSQL(
+                    "INSERT INTO workouts (id, user_id, recorded_sets) VALUES (?, ?, '[]')",
+                    arrayOf(workout.id, user.id),
+                )
+            }
+        }
+    }
+
+    override suspend fun recordSet(
+        userId: String,
+        workoutId: String,
+        exerciseSet: ExerciseSet,
+    ): WorkoutSession = database {
+        transaction {
+            val updated = requireActiveWorkout(userId, workoutId).recordSet(exerciseSet)
+            execSQL(
+                "UPDATE workouts SET recorded_sets = ? WHERE id = ?",
+                arrayOf(encodeSets(updated.sets), workoutId),
+            )
+            updated
+        }
+    }
+
+    override suspend fun completeWorkout(userId: String, workoutId: String): CompletedWorkout =
+        database {
+            transaction {
+                val existing = readWorkouts(userId, "completion_order IS NOT NULL AND id = ?", workoutId)
+                    .singleOrNull()
+                if (existing != null) return@transaction existing.complete()
+
+                val completed = requireActiveWorkout(userId, workoutId).complete()
+                execSQL(
+                    """
+                    UPDATE workouts
+                    SET completion_order = (
+                        SELECT COALESCE(MAX(completion_order), 0) + 1 FROM workouts WHERE user_id = ?
+                    )
+                    WHERE id = ?
+                    """.trimIndent(),
+                    arrayOf(userId, workoutId),
+                )
+                completed
+            }
+        }
+
+    override suspend fun getWorkoutHistory(userId: String): List<CompletedWorkout> = database {
+        readWorkouts(userId, "completion_order IS NOT NULL").map { it.complete() }
+    }
+
+    private fun SQLiteDatabase.findActiveWorkout(userId: String): WorkoutSession? =
+        readWorkouts(userId, "completion_order IS NULL").singleOrNull()
+
+    private fun SQLiteDatabase.requireActiveWorkout(userId: String, workoutId: String): WorkoutSession =
+        checkNotNull(
+            readWorkouts(userId, "completion_order IS NULL AND id = ?", workoutId).singleOrNull()
+        ) { "No matching active workout" }
+
+    private fun SQLiteDatabase.readWorkouts(
+        userId: String,
+        condition: String,
+        vararg arguments: String,
+    ): List<WorkoutSession> = rawQuery(
+        "SELECT id, recorded_sets FROM workouts WHERE user_id = ? AND $condition ORDER BY completion_order DESC",
+        arrayOf(userId, *arguments),
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) {
+                add(WorkoutSession(cursor.getString(0), userId, decodeSets(cursor.getString(1))))
+            }
+        }
+    }
+
+    private suspend fun <T> database(action: SQLiteDatabase.() -> T): T =
+        withContext(Dispatchers.IO) {
+            synchronized(databaseLock) {
+                val helper = WorkoutDatabase(appContext, databaseName)
+                try {
+                    helper.writableDatabase.action()
+                } finally {
+                    helper.close()
+                }
+            }
+        }
+
+    private companion object {
+        val databaseLock = Any()
+    }
+}
+
+private class WorkoutDatabase(context: Context, name: String) :
+    SQLiteOpenHelper(context, name, null, 1) {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE workouts (
+                id TEXT PRIMARY KEY NOT NULL,
+                user_id TEXT NOT NULL,
+                recorded_sets TEXT NOT NULL,
+                completion_order INTEGER
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE UNIQUE INDEX workout_order ON workouts (user_id, completion_order)")
+        db.execSQL("CREATE UNIQUE INDEX active_workout ON workouts (user_id) WHERE completion_order IS NULL")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        error("No workout database migration from $oldVersion to $newVersion")
+    }
+}
+
+private fun encodeSets(sets: List<ExerciseSet>): String =
+    JSONArray(sets.map { set ->
+        JSONObject()
+            .put("exerciseId", set.exercise.id)
+            .put("exerciseName", set.exercise.name)
+            .put("muscles", JSONArray(set.exercise.muscleGroups.map { it.name }))
+            .put("primaryMuscle", set.exercise.primaryMuscleGroup.name)
+            .put("repetitions", set.repetitions)
+            .put("weightKg", set.weightKg)
+    }).toString()
+
+private fun decodeSets(value: String): List<ExerciseSet> {
+    val sets = JSONArray(value)
+    return List(sets.length()) { index ->
+        val set = sets.getJSONObject(index)
+        val muscles = set.getJSONArray("muscles")
+        val muscleGroups = List(muscles.length()) { MuscleGroup.valueOf(muscles.getString(it)) }.toSet()
+        ExerciseSet(
+            exercise = Exercise(
+                id = set.getString("exerciseId"),
+                name = set.getString("exerciseName"),
+                muscleGroups = muscleGroups,
+                primaryMuscleGroup = MuscleGroup.valueOf(set.optString("primaryMuscle", muscleGroups.first().name)),
+            ),
+            repetitions = set.getInt("repetitions"),
+            weightKg = set.getDouble("weightKg"),
+        )
+    }
+}

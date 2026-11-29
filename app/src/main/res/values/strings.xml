@@ -1,3 +1,44 @@
 <resources>
     <string name="app_name">TrainUs</string>
+    <string name="start_workout">Iniciar treino</string>
+    <string name="active_workout">Treino em curso</string>
+    <string name="choose_exercise">Escolher exerc�cio</string>
+    <string name="exercise_required">Escolhe um exerc�cio.</string>
+    <string name="exercise_bench_press">Supino</string>
+    <string name="exercise_squat">Agachamento</string>
+    <string name="exercise_row">Remada</string>
+    <string name="exercise_curl">Curl de b�ceps</string>
+    <string name="exercise_triceps_extension">Extens�o de tr�ceps</string>
+    <string name="exercise_shoulder_press">Press de ombros</string>
+    <string name="exercise_crunch">Abdominais</string>
+    <string name="repetitions">Repeti��es</string>
+    <string name="weight_kg">Carga (kg)</string>
+    <string name="invalid_repetitions">Introduz um n�mero inteiro maior que zero.</string>
+    <string name="invalid_weight">Introduz uma carga v�lida igual ou superior a 0 kg.</string>
+    <string name="add_set">Adicionar s�rie</string>
+    <string name="recorded_sets">S�ries registadas</string>
+    <plurals name="workout_set">
+        <item quantity="one">%1$s � %2$d repeti��o � %3$s kg</item>
+        <item quantity="other">%1$s � %2$d repeti��es � %3$s kg</item>
+    </plurals>
+    <string name="complete_workout">Concluir treino</string>
+    <string name="history">Hist�rico</string>
+    <string name="muscle_ranking">Pontua��o por m�sculo</string>
+    <string name="muscle_biceps">B�ceps</string>
+    <string name="muscle_triceps">Tr�ceps</string>
+    <string name="muscle_chest">Peito</string>
+    <string name="muscle_back">Costas</string>
+    <string name="muscle_shoulders">Ombros</string>
+    <string name="muscle_legs">Pernas</string>
+    <string name="muscle_abs">Abdominais</string>
+    <plurals name="muscle_points">
+        <item quantity="one">%1$s � %2$d ponto</item>
+        <item quantity="other">%1$s � %2$d pontos</item>
+    </plurals>
+    <string name="empty_history">Ainda n�o h� treinos conclu�dos.</string>
+    <string name="history_workout">Treino %1$d</string>
+    <string name="expanded">Expandido</string>
+    <string name="collapsed">Recolhido</string>
+    <string name="workout_storage_error">N�o foi poss�vel aceder aos treinos. Tenta novamente.</string>
+    <string name="retry">Tentar novamente</string>
 </resources>
