@@ -43,6 +43,17 @@ class FakeWorkoutRepository : WorkoutRepository {
         history[userId]?.values?.toList()?.asReversed().orEmpty()
     }
 
+    override suspend fun updateCompletedWorkout(
+        userId: String,
+        workoutId: String,
+        sets: List<ExerciseSet>,
+    ): CompletedWorkout = synchronized(lock) {
+        require(sets.isNotEmpty())
+        val workouts = history[userId] ?: error("No completed workout owned by this user")
+        val existing = workouts[workoutId] ?: error("No completed workout owned by this user")
+        existing.copy(sets = sets).also { workouts[workoutId] = it }
+    }
+
     private fun requireActiveWorkout(userId: String, workoutId: String): WorkoutSession {
         val workout = activeWorkouts[userId]
         check(workout != null && workout.id == workoutId) { "No matching active workout" }

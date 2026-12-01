@@ -8,4 +8,13 @@ enum class MuscleGroup {
     SHOULDERS,
     LEGS,
     ABS,
+    UPPER_BACK,
+    LATS,
+    LOWER_BACK,
+    QUADRICEPS,
+    HAMSTRINGS,
+    CALVES,
+    FOREARMS,
+    GLUTES,
+    TRAPS,
 }

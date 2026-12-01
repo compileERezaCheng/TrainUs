@@ -3,13 +3,18 @@ package com.compileerezacheng.trainus
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -33,6 +38,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class WorkoutFlowTest {
+    @get:Rule(order = 0) internal val locale = PortugueseUiTestRule()
     @get:Rule val compose = createEmptyComposeRule()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -44,7 +50,7 @@ class WorkoutFlowTest {
     }
 
     @Test
-    fun recordsSetsAndReopensTheActiveWorkoutAndHistory() {
+    fun recordsSetsResumesCompletesAndKeepsHistoryAndRanking() {
         openWorkoutScreen().use {
             waitForText("Iniciar treino")
             compose.onNodeWithText("Iniciar treino").performClick()
@@ -53,34 +59,87 @@ class WorkoutFlowTest {
 
             chooseExercise("Supino")
             enterSet("0", "-1")
-            compose.onNodeWithText("Introduz um n�mero inteiro maior que zero.").assertExists()
-            compose.onNodeWithText("Introduz uma carga v�lida igual ou superior a 0 kg.").assertExists()
+            compose.onNodeWithText("Introduz um número inteiro maior que zero.").assertExists()
+            compose.onNodeWithText("Introduz uma carga válida igual ou superior a 0 kg.").assertExists()
+            compose.onNodeWithTag("repetitions").assertTextContains("0")
+            compose.onNodeWithTag("weight").assertTextContains("-1")
             enterSet("8", "42,5")
-            waitForText("Supino � 8 repeti��es � 42,5 kg")
+            waitForText("Supino: 8 repetições · 42,5 kg")
+            assertFieldValue("repetitions", "8")
+            assertFieldValue("weight", "42,5")
+            chooseExercise("Supino")
+            assertFieldValue("repetitions", "8")
+            assertFieldValue("weight", "42,5")
+            enterSet("10", "45")
+            waitForText("Supino: 10 repetições · 45 kg")
+            assertFieldValue("repetitions", "10")
+            assertFieldValue("weight", "45")
+            chooseExercise("Agachamento")
+            assertFieldValue("repetitions", "")
+            assertFieldValue("weight", "")
+            enterSet("8", "80")
+            waitForText("Agachamento: 8 repetições · 80 kg")
         }
 
         openWorkoutScreen().use {
-            waitForText("Supino � 8 repeti��es � 42,5 kg")
-            chooseExercise("Remada")
-            enterSet("10", "12.75")
-            waitForText("Remada � 10 repeti��es � 12,75 kg")
-            enterSet("12", "0")
-            waitForText("Remada � 12 repeti��es � 0 kg")
+            waitForText("Supino: 8 repetições · 42,5 kg")
+            waitForText("Supino: 10 repetições · 45 kg")
+            waitForText("Agachamento: 8 repetições · 80 kg")
             compose.onNodeWithTag("workouts").performScrollToNode(hasText("Concluir treino"))
             compose.onNodeWithText("Concluir treino").performClick()
             waitForText("Iniciar treino")
+
+            compose.onNodeWithTag("tab-HISTORY").performClick()
+            waitForText("Treino 1")
+            compose.onNodeWithText("Treino 1").performClick()
+            compose.onNodeWithTag("history").performScrollToNode(hasTestTag("history-exercise-bench-press"))
+            compose.onNodeWithText("2 séries").assertExists()
+            compose.onNodeWithText("Série 1 · 8 repetições · 42,5 kg").assertExists()
+            compose.onNodeWithText("Série 2 · 10 repetições · 45 kg").assertExists()
+            compose.onNodeWithTag("history").performScrollToNode(hasTestTag("history-exercise-squat"))
+            compose.onNodeWithText("Série 1 · 8 repetições · 80 kg").assertExists()
+            compose.onNodeWithTag("history").performScrollToNode(hasTestTag("edit-exercise-bench-press"))
+            compose.onNodeWithTag("edit-exercise-bench-press").performClick()
+            compose.onNodeWithTag("history").performScrollToNode(hasTestTag("edit-weight-1"))
+            compose.onNodeWithTag("edit-weight-2").assertDoesNotExist()
+            assertFieldValue("edit-weight-0", "42,5")
+            assertFieldValue("edit-repetitions-0", "8")
+            compose.onNodeWithTag("edit-weight-1").performTextReplacement("40")
+            compose.onNodeWithTag("edit-repetitions-1").performTextReplacement("11")
+            compose.onNodeWithTag("history").performScrollToNode(hasTestTag("save-workout"))
+            compose.onNodeWithTag("save-workout").performClick()
+            waitForText("Série 2 · 11 repetições · 40 kg")
+            compose.onNodeWithText("Série 1 · 8 repetições · 42,5 kg").assertExists()
         }
 
         openWorkoutScreen().use {
+            waitForText("Iniciar treino")
+            compose.onNodeWithTag("tab-HISTORY").performClick()
             waitForText("Treino 1")
             compose.onNodeWithText("Treino 1").performClick()
-            compose.onNodeWithText("Supino � 8 repeti��es � 42,5 kg").assertExists()
-            compose.onNodeWithText("Remada � 10 repeti��es � 12,75 kg").assertExists()
-            compose.onNodeWithText("Remada � 12 repeti��es � 0 kg").assertExists()
-            compose.onNodeWithTag("workouts").performScrollToNode(hasText("Peito � 1 ponto"))
-            compose.onNodeWithText("Peito � 1 ponto").assertExists()
-            compose.onNodeWithTag("workouts").performScrollToNode(hasText("Costas � 2 pontos"))
-            compose.onNodeWithText("Costas � 2 pontos").assertExists()
+            compose.onNodeWithTag("history").performScrollToNode(hasTestTag("history-exercise-squat"))
+            compose.onNodeWithText("Série 1 · 8 repetições · 80 kg").assertExists()
+
+            compose.onNodeWithTag("tab-RANKING").performClick()
+            waitForText("Peito: 100 pontos")
+            compose.onNodeWithText("Quadríceps: 168 pontos").assertExists()
+            compose.onNodeWithText("Tríceps: 0 pontos").assertExists()
+        }
+    }
+
+    @Test
+    fun recordsAnExerciseFromTheMachineFilter() {
+        openWorkoutScreen().use {
+            waitForText("Iniciar treino")
+            compose.onNodeWithText("Iniciar treino").performClick()
+            waitForText("Treino em curso")
+            compose.onNodeWithTag("exercise").performClick()
+            compose.onNodeWithTag("exercise-filter-machines").performClick()
+            val option = "exercise-option-leg-curl"
+            compose.onNodeWithTag("exercise-picker").performScrollToNode(hasTestTag(option))
+            compose.onNodeWithTag(option).performClick()
+            enterSet("10", "20")
+            waitForText("Flexão de pernas na máquina: 10 repetições · 20 kg")
         }
     }
 
@@ -125,19 +184,33 @@ class WorkoutFlowTest {
     }
 
     private fun chooseExercise(name: String) {
-        compose.onNodeWithText("Escolher exerc�cio").performClick()
-        compose.onNodeWithText(name).performClick()
+        compose.onNodeWithTag("exercise").performClick()
+        val id = when (name) {
+            "Supino" -> "bench-press"
+            "Agachamento" -> "squat"
+            else -> error("Unmapped test exercise: $name")
+        }
+        val option = "exercise-option-$id"
+        compose.onNodeWithTag("exercise-picker").performScrollToNode(hasTestTag(option))
+        compose.onNodeWithTag(option).performClick()
     }
 
     private fun enterSet(repetitions: String, weight: String) {
         compose.onNodeWithTag("repetitions").performTextReplacement(repetitions)
         compose.onNodeWithTag("weight").performTextReplacement(weight)
-        compose.onNodeWithText("Adicionar s�rie").performClick()
+        compose.onNodeWithTag("workouts").performScrollToNode(hasText("Adicionar série"))
+        compose.onNodeWithText("Adicionar série").performClick()
     }
 
     private fun waitForText(text: String) {
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun assertFieldValue(tag: String, expected: String) {
+        val value = compose.onNodeWithTag(tag).fetchSemanticsNode()
+            .config[SemanticsProperties.EditableText].text
+        assertEquals(expected, value)
     }
 }
