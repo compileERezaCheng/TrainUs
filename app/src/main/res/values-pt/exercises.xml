@@ -1,0 +1,30 @@
+<resources>
+    <string name="exercise_picker_back">Voltar ao treino</string>
+    <string name="exercise_picker_all">Todos</string>
+    <string name="exercise_picker_machines">Máquinas</string>
+    <string name="exercise_primary_muscle">Principal: %1$s</string>
+    <string name="exercise_secondary_muscles">Também: %1$s</string>
+    <string name="exercise_leg_press">Leg press</string>
+    <string name="exercise_chest_press">Press de peito na máquina</string>
+    <string name="exercise_lat_pulldown">Puxada na polia alta</string>
+    <string name="exercise_leg_curl">Flexão de pernas na máquina</string>
+    <string name="exercise_cable_pushdown">Extensão de tríceps na polia</string>
+    <string name="exercise_shrug">Encolhimento com halteres</string>
+    <string name="exercise_wrist_curl">Flexão de punhos com halteres</string>
+    <string name="exercise_hip_thrust">Elevação pélvica com barra</string>
+    <string name="exercise_romanian_deadlift">Peso morto romeno</string>
+    <string name="exercise_face_pull">Face pull com corda</string>
+    <string name="exercise_lumbar_extension">Extensão lombar na máquina</string>
+    <string name="exercise_calf_raise">Elevação de gémeos em pé</string>
+    <string name="exercise_leg_extension">Extensão de pernas na máquina</string>
+    <string name="muscle_upper_back">Costas superiores</string>
+    <string name="muscle_lats">Dorsais</string>
+    <string name="muscle_lower_back">Lombar</string>
+    <string name="muscle_quadriceps">Quadríceps</string>
+    <string name="muscle_hamstrings">Posteriores da coxa</string>
+    <string name="muscle_calves">Gémeos</string>
+    <string name="muscle_forearms">Antebraços</string>
+    <string name="muscle_glutes">Glúteos</string>
+    <string name="muscle_traps">Trapézio</string>
+    <string name="body_total_repetitions">Repetições totais: %1$d</string>
+</resources>

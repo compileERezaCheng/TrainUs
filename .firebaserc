@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "demo-trainus",
+    "production": "train-us-beta"
+  }
+}

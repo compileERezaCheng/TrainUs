@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "358810636115",
+    "project_id": "train-us-beta",
+    "storage_bucket": "train-us-beta.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:358810636115:android:27417d6d0d33bfa9495ba6",
+        "android_client_info": {
+          "package_name": "com.compileerezacheng.trainus"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDgsJVZUNa-rHbGMZTAofjoTCFBTmLEpFw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

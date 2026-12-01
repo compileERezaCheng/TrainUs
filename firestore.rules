@@ -1,0 +1,168 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isSelf(uid) { return signedIn() && request.auth.uid == uid; }
+    function membership(uid) { return /databases/$(database)/documents/memberships/$(uid); }
+    function profile(uid) { return /databases/$(database)/documents/profiles/$(uid); }
+    function group(id) { return /databases/$(database)/documents/groups/$(id); }
+    function invite(token) { return /databases/$(database)/documents/groupInviteLinks/$(token); }
+    function profileAvatar(uid) { return /databases/$(database)/documents/avatars/$(uid); }
+    function groupAvatar(id) { return /databases/$(database)/documents/groups/$(id)/assets/avatar; }
+    function hasGroup(path, id) { return exists(path) && id in get(path).data.groupIds; }
+    function isMember(id) { return signedIn() && hasGroup(membership(request.auth.uid), id); }
+    function canReadProfile(uid) {
+      return isSelf(uid) || (signedIn() && exists(membership(uid)) && exists(membership(request.auth.uid)) &&
+        get(membership(uid)).data.groupIds.hasAny(get(membership(request.auth.uid)).data.groupIds));
+    }
+
+    function validText(value, maxLength) {
+      return value is string && value.size() > 0 && value.size() <= maxLength && value.matches('(?s).*\\S.*');
+    }
+    function validGroupId(id) { return id is string && id.matches('[A-Za-z0-9]{20}'); }
+    function validToken(token) { return token is string && token.matches('[a-f0-9]{48}'); }
+    function validVersion(version) { return version is string && version.matches('[a-f0-9-]{36}'); }
+    function validAvatar(data) {
+      return data.keys().hasOnly(['generation', 'image']) && validVersion(data.generation) &&
+        data.image is bytes && data.image.size() > 0 && data.image.size() <= 65536;
+    }
+    function avatarChanged(path, version) {
+      return validVersion(version) && getAfter(path).data.generation == version &&
+        (!exists(path) || get(path).data.generation != version);
+    }
+    function validProfileEdit(uid) {
+      let data = request.resource.data;
+      return validText(data.nick, 40) &&
+        data.diff(resource.data).affectedKeys().hasOnly(['nick', 'photoGeneration']) &&
+        (data.get('photoGeneration', null) == resource.data.get('photoGeneration', null) ||
+          avatarChanged(profileAvatar(uid), data.photoGeneration));
+    }
+    match /profiles/{uid} {
+      allow get: if canReadProfile(uid);
+      allow create: if isSelf(uid) && request.resource.data.keys().hasOnly(['nick', 'photoGeneration']) &&
+        validText(request.resource.data.nick, 40) &&
+        (request.resource.data.get('photoGeneration', null) == null ||
+          avatarChanged(profileAvatar(uid), request.resource.data.photoGeneration));
+      allow update: if isSelf(uid) && validProfileEdit(uid);
+    }
+    match /avatars/{uid} {
+      allow get: if canReadProfile(uid);
+      allow create, update: if isSelf(uid) && validAvatar(request.resource.data) &&
+        getAfter(profile(uid)).data.photoGeneration == request.resource.data.generation &&
+        (!exists(profile(uid)) ||
+          get(profile(uid)).data.get('photoGeneration', null) != request.resource.data.generation);
+    }
+
+    function validMembership(data) {
+      return data.keys().hasOnly(['groupIds', 'changedGroupId', 'inviteToken']) &&
+        data.groupIds is list && data.groupIds.size() <= 3 &&
+        validGroupId(data.changedGroupId) && (data.inviteToken == null || validToken(data.inviteToken));
+    }
+    function appends(before, after, value) {
+      return !(value in before) && after.size() == before.size() + 1 &&
+        after[before.size()] == value && after.removeAll([value]) == before;
+    }
+    function addsGroup(uid, oldIds, data) {
+      let id = data.changedGroupId;
+      let path = group(id);
+      return appends(oldIds, data.groupIds, id) &&
+        uid in getAfter(path).data.memberIds &&
+        (!exists(path) || !(uid in get(path).data.memberIds));
+    }
+    function removesGroup(uid, oldIds, data) {
+      let id = data.changedGroupId;
+      let path = group(id);
+      return id in oldIds && data.groupIds == oldIds.removeAll([id]) &&
+        data.inviteToken == null && uid in get(path).data.memberIds &&
+        !(uid in getAfter(path).data.memberIds);
+    }
+    match /memberships/{uid} {
+      allow get: if isSelf(uid);
+      allow create: if isSelf(uid) && existsAfter(profile(uid)) && validMembership(request.resource.data) &&
+        addsGroup(uid, [], request.resource.data);
+      allow update: if isSelf(uid) && validMembership(request.resource.data) &&
+        (addsGroup(uid, resource.data.groupIds, request.resource.data) ||
+          removesGroup(uid, resource.data.groupIds, request.resource.data));
+    }
+
+    function beforeInviteExpires(data) {
+      return request.time < data.createdAt + duration.value(7, 'd');
+    }
+    function matchesInvite(token, id) {
+      let data = get(invite(token)).data;
+      return validToken(token) && data.groupId == id && beforeInviteExpires(data);
+    }
+    match /groupInviteLinks/{token} {
+      allow get: if signedIn() && beforeInviteExpires(resource.data) &&
+        get(group(resource.data.groupId)).data.memberIds.size() > 0;
+      allow create: if signedIn() && validToken(token) &&
+        request.resource.data.keys().hasOnly(['groupId', 'name', 'createdAt']) &&
+        validGroupId(request.resource.data.groupId) && request.resource.data.createdAt == request.time &&
+        isMember(request.resource.data.groupId) &&
+        request.resource.data.name == get(group(request.resource.data.groupId)).data.name;
+    }
+
+    function validGroupCreate(id) {
+      let data = request.resource.data;
+      let uid = request.auth.uid;
+      let memberships = getAfter(membership(uid)).data;
+      return validGroupId(id) &&
+        data.keys().hasOnly(['name', 'timeZone', 'ownerUid', 'memberIds']) &&
+        validText(data.name, 60) && validText(data.timeZone, 80) &&
+        data.ownerUid == uid && data.memberIds == [uid] &&
+        memberships.changedGroupId == id && memberships.inviteToken == null &&
+        id in memberships.groupIds && !hasGroup(membership(uid), id);
+    }
+    function validGroupEdit(id) {
+      let data = request.resource.data;
+      return resource.data.ownerUid == request.auth.uid && isMember(id) &&
+        data.diff(resource.data).affectedKeys().hasOnly(['name', 'photoGeneration']) &&
+        validText(data.name, 60) &&
+        (data.get('photoGeneration', null) == resource.data.get('photoGeneration', null) ||
+          avatarChanged(groupAvatar(id), data.photoGeneration));
+    }
+    function validJoin(id) {
+      let uid = request.auth.uid;
+      let data = request.resource.data;
+      let members = resource.data.memberIds;
+      let memberships = getAfter(membership(uid)).data;
+      return data.diff(resource.data).affectedKeys().hasOnly(['memberIds']) &&
+        members.size() > 0 && appends(members, data.memberIds, uid) &&
+        memberships.changedGroupId == id && id in memberships.groupIds &&
+        !hasGroup(membership(uid), id) &&
+        matchesInvite(memberships.inviteToken, id);
+    }
+    function validLeave(id) {
+      let uid = request.auth.uid;
+      let data = request.resource.data;
+      let members = data.memberIds;
+      let memberships = getAfter(membership(uid)).data;
+      return data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'ownerUid']) &&
+        uid in resource.data.memberIds && members == resource.data.memberIds.removeAll([uid]) &&
+        data.ownerUid == (members.size() > 0 ? members[0] : null) &&
+        hasGroup(membership(uid), id) && !(id in memberships.groupIds) &&
+        memberships.changedGroupId == id;
+    }
+    match /groups/{groupId} {
+      allow get: if isMember(groupId);
+      allow create: if signedIn() && validGroupCreate(groupId);
+      allow update: if signedIn() && (validGroupEdit(groupId) || validJoin(groupId) || validLeave(groupId));
+
+      match /assets/avatar {
+        allow get: if isMember(groupId);
+        allow create, update: if isMember(groupId) && validAvatar(request.resource.data) &&
+          get(group(groupId)).data.ownerUid == request.auth.uid &&
+          getAfter(group(groupId)).data.photoGeneration == request.resource.data.generation &&
+          get(group(groupId)).data.get('photoGeneration', null) != request.resource.data.generation;
+      }
+      match /messages/{messageId} {
+        allow read: if isMember(groupId);
+        allow create: if isMember(groupId) &&
+          request.resource.data.keys().hasOnly(['authorUid', 'authorNick', 'text', 'createdAt']) &&
+          request.resource.data.authorUid == request.auth.uid &&
+          request.resource.data.authorNick == get(profile(request.auth.uid)).data.nick &&
+          validText(request.resource.data.text, 1000) && request.resource.data.createdAt == request.time;
+      }
+    }
+  }
+}

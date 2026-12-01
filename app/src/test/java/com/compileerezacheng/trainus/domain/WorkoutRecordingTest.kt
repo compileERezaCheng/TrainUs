@@ -109,4 +109,41 @@ class WorkoutRecordingTest {
         assertEquals(next.id, repository.getActiveWorkout(user.id)?.id)
         assertEquals(emptyList<ExerciseSet>(), repository.getActiveWorkout(user.id)?.sets)
     }
+
+    @Test
+    fun editingCompletedWorkoutPreservesItsIdAndHistoryPositionAndRecalculatesRanks() = runBlocking {
+        val set = exerciseSet.copy(weightKg = 20.0)
+        val workout = repository.startOrResumeWorkout(user)
+        repository.recordSet(user.id, workout.id, set)
+        repository.recordSet(user.id, workout.id, set)
+        repository.recordSet(user.id, workout.id, set)
+        val completed = repository.completeWorkout(user.id, workout.id)
+        val replacement = set.copy(weightKg = 10.0)
+
+        val edited = repository.updateCompletedWorkout(user.id, completed.id, listOf(replacement, replacement))
+        val quadriceps = calculateMuscleRanking(user, repository.getWorkoutHistory(user.id))
+            .first { it.muscleGroup == MuscleGroup.QUADRICEPS }
+
+        assertEquals(completed.id, edited.id)
+        assertEquals(completed.completedAtMillis, edited.completedAtMillis)
+        assertEquals(listOf(edited), repository.getWorkoutHistory(user.id))
+        assertEquals(33, quadriceps.points)
+        assertEquals(MuscleRank.BRONZE, quadriceps.rank)
+        assertEquals(10.0, quadriceps.maxWeightKg!!, 0.0)
+        assertEquals(2, quadriceps.series)
+        assertEquals(16L, quadriceps.repetitions)
+    }
+
+    @Test
+    fun completedWorkoutCanOnlyBeEditedByItsOwnerAndCannotBeEmptied() = runBlocking {
+        val workout = repository.startOrResumeWorkout(user)
+        repository.recordSet(user.id, workout.id, exerciseSet)
+        repository.completeWorkout(user.id, workout.id)
+
+        assertTrue(runCatching { repository.updateCompletedWorkout("rui", workout.id, listOf(exerciseSet)) }
+            .exceptionOrNull() is IllegalStateException)
+        assertTrue(runCatching { repository.updateCompletedWorkout(user.id, workout.id, emptyList()) }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertEquals(listOf(exerciseSet), repository.getWorkoutHistory(user.id).single().sets)
+    }
 }

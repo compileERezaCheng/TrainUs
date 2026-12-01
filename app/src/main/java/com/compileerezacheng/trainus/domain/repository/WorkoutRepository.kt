@@ -25,4 +25,11 @@ interface WorkoutRepository {
 
     /** Returns completed workouts with the most recently completed first. */
     suspend fun getWorkoutHistory(userId: String): List<CompletedWorkout>
+
+    /** Replaces a completed workout's sets without changing its ID or history position. */
+    suspend fun updateCompletedWorkout(
+        userId: String,
+        workoutId: String,
+        sets: List<ExerciseSet>,
+    ): CompletedWorkout
 }

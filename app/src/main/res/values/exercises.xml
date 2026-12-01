@@ -1,0 +1,30 @@
+<resources>
+    <string name="exercise_picker_back">Back to workout</string>
+    <string name="exercise_picker_all">All exercises</string>
+    <string name="exercise_picker_machines">Machines</string>
+    <string name="exercise_primary_muscle">Primary: %1$s</string>
+    <string name="exercise_secondary_muscles">Also: %1$s</string>
+    <string name="exercise_leg_press">Leg press</string>
+    <string name="exercise_chest_press">Machine chest press</string>
+    <string name="exercise_lat_pulldown">Lat pulldown</string>
+    <string name="exercise_leg_curl">Seated leg curl</string>
+    <string name="exercise_cable_pushdown">Cable triceps pushdown</string>
+    <string name="exercise_shrug">Dumbbell shrug</string>
+    <string name="exercise_wrist_curl">Dumbbell wrist curl</string>
+    <string name="exercise_hip_thrust">Barbell hip thrust</string>
+    <string name="exercise_romanian_deadlift">Romanian deadlift</string>
+    <string name="exercise_face_pull">Rope face pull</string>
+    <string name="exercise_lumbar_extension">Machine lower-back extension</string>
+    <string name="exercise_calf_raise">Standing calf raise</string>
+    <string name="exercise_leg_extension">Machine leg extension</string>
+    <string name="muscle_upper_back">Upper back</string>
+    <string name="muscle_lats">Lats</string>
+    <string name="muscle_lower_back">Lower back</string>
+    <string name="muscle_quadriceps">Quadriceps</string>
+    <string name="muscle_hamstrings">Hamstrings</string>
+    <string name="muscle_calves">Calves</string>
+    <string name="muscle_forearms">Forearms</string>
+    <string name="muscle_glutes">Glutes</string>
+    <string name="muscle_traps">Trapezius</string>
+    <string name="body_total_repetitions">Total reps: %1$d</string>
+</resources>
