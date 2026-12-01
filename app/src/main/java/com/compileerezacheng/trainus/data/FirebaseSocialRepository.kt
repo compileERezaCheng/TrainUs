@@ -3,10 +3,18 @@ package com.compileerezacheng.trainus.data
 import android.content.Context
 import android.net.Uri
 import com.compileerezacheng.trainus.domain.AccountProfile
+import com.compileerezacheng.trainus.domain.Friendship
+import com.compileerezacheng.trainus.domain.GroupInviteCode
 import com.compileerezacheng.trainus.R
 import com.compileerezacheng.trainus.domain.GroupMember
 import com.compileerezacheng.trainus.domain.GroupMessage
 import com.compileerezacheng.trainus.domain.GroupSummary
+import com.compileerezacheng.trainus.domain.MuscleGroup
+import com.compileerezacheng.trainus.domain.MuscleRank
+import com.compileerezacheng.trainus.domain.SharedBodyProfile
+import com.compileerezacheng.trainus.domain.defaultChatRetentionDays
+import com.compileerezacheng.trainus.domain.isValidNick
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -19,6 +27,8 @@ import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 import java.security.SecureRandom
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -122,8 +132,16 @@ internal class FirebaseSocialRepository(
             }
         }.waitForServer()
 
-    fun observeMessages(groupId: String): Flow<SocialListState<GroupMessage>> = callbackFlow {
-        val registration = messages(groupId).orderBy("createdAt", Query.Direction.DESCENDING).limit(50)
+    fun observeChatRetentionDays(): Flow<Int> = loadingSnapshots(db.document("appConfig/chat"))
+        .map { snapshot ->
+            (snapshot?.get("retentionDays") as? Long)
+                ?.takeIf { it in 1L..365L }?.toInt() ?: defaultChatRetentionDays
+        }.onStart { emit(defaultChatRetentionDays) }
+        .catch { emit(defaultChatRetentionDays) }
+        .distinctUntilChanged()
+
+    fun observeMessages(groupId: String, cutoff: Long): Flow<SocialListState<GroupMessage>> = callbackFlow {
+        val registration = recentMessages(groupId, cutoff).limit(50)
             .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) close(error)
                 else if (snapshot != null) {
@@ -137,25 +155,73 @@ internal class FirebaseSocialRepository(
     }.waitForServer()
 
     suspend fun createProfile(nick: String) {
-        val ref = profile(account().uid)
+        val uid = account().uid
         db.runTransaction { transaction ->
-            if (!transaction.get(ref).exists()) transaction.set(ref, mapOf("nick" to nick))
+            ensureProfile(transaction, uid, nick)
         }.awaitResult()
     }
 
     suspend fun updateProfile(nick: String, photo: Uri?) {
         val ref = profile(account().uid)
+        val listing = directory(ref.id)
         val avatar = photo?.let { avatar(it) }
         db.runTransaction { transaction ->
-            transaction.get(ref)
+            val saved = transaction.get(ref)
+            if (nick != saved.getString("nick") && !isValidNick(nick)) {
+                throw SocialOperationException(R.string.nick_format)
+            }
+            val publicBody = transaction.get(listing).getBoolean("bodyPublic") == true
             val updates = mutableMapOf<String, Any>("nick" to nick)
             if (avatar != null) {
                 updates["photoGeneration"] = checkNotNull(avatar["generation"])
                 transaction.set(db.document("avatars/${ref.id}"), avatar)
             }
             transaction.set(ref, updates, SetOptions.merge())
+            val generation = updates["photoGeneration"] as? String ?: saved.getString("photoGeneration")
+            transaction.set(listing, directoryData(nick, publicBody, generation))
         }.awaitResult()
     }
+
+    suspend fun syncProfileDirectory(uid: String) {
+        val listing = directory(uid)
+        db.runTransaction { transaction ->
+            val saved = transaction.get(profile(uid))
+            val nick = saved.getString("nick") ?: return@runTransaction
+            val current = transaction.get(listing)
+            val data = directoryData(nick, current.getBoolean("bodyPublic") == true, saved.getString("photoGeneration"))
+            if (current.data != data) transaction.set(listing, data)
+        }.awaitResult()
+    }
+
+    suspend fun setBodyPublic(value: Boolean) {
+        val uid = account().uid
+        db.runTransaction { transaction ->
+            val account = transaction.get(profile(uid))
+            val nick = account.getString("nick") ?: throw SocialOperationException(R.string.complete_profile)
+            transaction.set(directory(uid), directoryData(nick, value, account.getString("photoGeneration")))
+        }.awaitResult()
+    }
+
+    suspend fun searchProfiles(input: String): List<AccountProfile> {
+        val term = input.trim().take(128)
+        if (term.isEmpty()) return emptyList()
+        val ownUid = account().uid
+        val prefix = term.lowercase(Locale.ROOT)
+        val matchingNick = directoryMatches(prefix).filter { it.id != ownUid }.ifEmpty {
+            val compact = prefix.filterNot(Char::isWhitespace)
+            if (compact != prefix && compact.isNotEmpty()) directoryMatches(compact) else emptyList()
+        }
+        val byUid = if (term.length >= 20 && term.all { it.isLetterOrDigit() || it == '-' || it == '_' }) {
+            directory(term).get(Source.SERVER).awaitResult().takeIf { it.exists() }
+        } else null
+        return (listOfNotNull(byUid) + matchingNick).distinctBy { it.id }
+            .filter { it.id != ownUid }.take(20).map { it.toProfile() }
+    }
+
+    private suspend fun directoryMatches(prefix: String): List<DocumentSnapshot> =
+        db.collection("profileDirectory").orderBy("searchNick")
+            .startAt(prefix).endAt("$prefix\uF8FF").limit(20)
+            .get(Source.SERVER).awaitResult().documents
 
     suspend fun createGroup(name: String, timeZone: String) {
         val user = account()
@@ -172,21 +238,44 @@ internal class FirebaseSocialRepository(
         }.awaitResult()
     }
 
-    suspend fun createGroupInviteLink(groupId: String): String {
-        val token = ByteArray(24).also(random::nextBytes).joinToString("") { "%02x".format(it) }
-        db.runTransaction { transaction ->
-            val current = transaction.get(group(groupId))
-            transaction.set(invite(token), mapOf(
-                "groupId" to groupId,
-                "name" to checkNotNull(current.getString("name")),
-                "createdAt" to FieldValue.serverTimestamp(),
-            ))
-        }.awaitResult()
-        return token
+    suspend fun groupInviteCode(groupId: String): String? {
+        val uid = account().uid
+        val groupRef = group(groupId)
+        repeat(10) {
+            val candidate = buildString {
+                repeat(GroupInviteCode.length) {
+                    append(GroupInviteCode.alphabet[random.nextInt(GroupInviteCode.alphabet.length)])
+                }
+            }
+            val code = try {
+                db.runTransaction<String?> { transaction ->
+                    val current = transaction.get(groupRef)
+                    val existing = current.getString("inviteCode")
+                    if (existing != null && isActiveInvite(transaction.get(invite(existing)))) {
+                        return@runTransaction existing
+                    }
+                    if (!current.toGroup().isAdmin(uid)) return@runTransaction null
+                    val inviteRef = invite(candidate)
+                    if (transaction.get(inviteRef).exists()) return@runTransaction ""
+                    transaction.set(inviteRef, mapOf(
+                        "groupId" to groupId,
+                        "name" to checkNotNull(current.getString("name")),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    ))
+                    transaction.update(groupRef, "inviteCode", candidate)
+                    candidate
+                }.awaitResult()
+            } catch (failure: FirebaseFirestoreException) {
+                if (failure.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw failure
+                ""
+            }
+            if (code != "") return code
+        }
+        throw SocialOperationException(R.string.invitation_failed)
     }
 
-    suspend fun previewGroupInviteLink(token: String): String = try {
-        invite(token).get(Source.SERVER).awaitResult().getString("name")
+    suspend fun previewGroupInviteCode(token: String): String = try {
+        invite(token).get(Source.SERVER).awaitResult().takeIf(::isActiveInvite)?.getString("name")
             ?: throw SocialOperationException(R.string.invalid_or_expired_invite)
     } catch (failure: FirebaseFirestoreException) {
         if (failure.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
@@ -195,12 +284,13 @@ internal class FirebaseSocialRepository(
         throw failure
     }
 
-    suspend fun joinGroupInviteLink(token: String): String {
+    suspend fun joinGroupInviteCode(token: String): String {
         val user = account()
         val entry = membership(user.uid)
         return db.runTransaction { transaction ->
             val link = transaction.get(invite(token))
-            val groupId = link.getString("groupId") ?: throw SocialOperationException(R.string.invalid_or_expired_invite)
+            val groupId = link.takeIf(::isActiveInvite)?.getString("groupId")
+                ?: throw SocialOperationException(R.string.invalid_or_expired_invite)
             val ids = transaction.get(entry).ids("groupIds")
             if (groupId !in ids) {
                 requireGroupSpace(ids)
@@ -212,17 +302,142 @@ internal class FirebaseSocialRepository(
         }.awaitResult()
     }
 
+    private fun isActiveInvite(snapshot: DocumentSnapshot): Boolean =
+        snapshot.getTimestamp("createdAt")?.toDate()?.time?.let {
+            System.currentTimeMillis() - it < 7L * 24 * 60 * 60 * 1000
+        } == true
+
+    fun observeDirectoryProfile(uid: String): Flow<ProfileLoadState> = observeProfileRef(directory(uid))
+
+    fun observeMemberProfile(uid: String): Flow<ProfileLoadState> = combine(
+        observeProfileRef(profile(uid)), observeDirectoryProfile(uid),
+    ) { account, listing ->
+        when {
+            account is ProfileLoadState.Ready -> {
+                val publicBody = (listing as? ProfileLoadState.Ready)?.profile?.bodyPublic == true
+                ProfileLoadState.Ready(account.profile.copy(bodyPublic = publicBody))
+            }
+            listing is ProfileLoadState.Ready -> listing
+            account == ProfileLoadState.Loading || listing == ProfileLoadState.Loading -> ProfileLoadState.Loading
+            else -> listing
+        }
+    }.distinctUntilChanged()
+
+    private fun observeProfileRef(ref: DocumentReference): Flow<ProfileLoadState> = loadingSnapshots(ref)
+        .transformLatest<DocumentSnapshot?, ProfileLoadState> { snapshot ->
+            when {
+                snapshot?.exists() == true -> emit(ProfileLoadState.Ready(snapshot.toProfile()))
+                snapshot != null && !snapshot.metadata.isFromCache -> emit(ProfileLoadState.Missing)
+                else -> {
+                    emit(ProfileLoadState.Loading)
+                    delay(SERVER_WAIT_MS)
+                    emit(ProfileLoadState.Unavailable(null))
+                }
+            }
+        }.catch { emit(ProfileLoadState.Unavailable(null)) }.distinctUntilChanged()
+
+    fun observeBodyProfile(uid: String, requireServer: Boolean = false): Flow<SharedBodyProfile?> = loadingSnapshots(bodyProfile(uid))
+        .map { snapshot ->
+            snapshot?.takeIf { it.exists() && (!requireServer || !it.metadata.isFromCache) }?.toBodyProfile()
+        }
+        .catch { emit(null) }.distinctUntilChanged()
+
+    suspend fun publishBodyProfile(uid: String, figure: String, ranks: Map<MuscleGroup, MuscleRank>?) {
+        val ref = bodyProfile(uid)
+        db.runTransaction { transaction ->
+            val saved = transaction.get(ref)
+            val previous = saved.toBodyProfile()
+            val updated = SharedBodyProfile(figure, ranks ?: previous.ranks)
+            if (!saved.exists() || previous != updated) {
+                transaction.set(ref, mapOf(
+                    "figure" to updated.figure,
+                    "ranks" to updated.ranks.mapKeys { it.key.name }.mapValues { it.value.name },
+                ))
+            }
+        }.awaitResult()
+    }
+
+    fun observeFriendships(uid: String): Flow<SocialListState<Friendship>> = callbackFlow {
+        val listener = db.collection("friendships").whereArrayContains("uids", uid)
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+                if (error != null) close(error)
+                else if (snapshot != null) {
+                    val items = snapshot.documents.mapNotNull { item ->
+                        val from = item.getString("fromUid") ?: return@mapNotNull null
+                        val to = item.getString("toUid") ?: return@mapNotNull null
+                        Friendship(item.id, from, to, item.getBoolean("accepted") == true)
+                    }
+                    trySend(SocialListState(items, unavailable = snapshot.metadata.isFromCache))
+                }
+            }
+        awaitClose { listener.remove() }
+    }.waitForServer()
+
+    suspend fun requestFriend(toUid: String) {
+        val fromUid = account().uid
+        db.collection("friendships").document("$fromUid:$toUid").set(mapOf(
+            "fromUid" to fromUid, "toUid" to toUid, "uids" to listOf(fromUid, toUid), "accepted" to false,
+        )).awaitResult()
+    }
+
+    suspend fun acceptFriend(id: String) {
+        db.collection("friendships").document(id).update("accepted", true).awaitResult()
+    }
+
+    suspend fun removeFriend(id: String) {
+        db.collection("friendships").document(id).delete().awaitResult()
+    }
+
     suspend fun updateGroup(groupId: String, name: String, photo: Uri?) {
+        val uid = account().uid
         val ref = group(groupId)
         val avatar = photo?.let { avatar(it) }
         db.runTransaction { transaction ->
-            transaction.get(ref)
+            val current = transaction.get(ref)
+            if (!current.toGroup().isAdmin(uid)) throw SocialOperationException(R.string.group_admin_required)
+            val inviteRef = current.getString("inviteCode")?.let(::invite)
+            val updateInvite = inviteRef != null && name != current.getString("name") &&
+                isActiveInvite(transaction.get(inviteRef))
             val updates = mutableMapOf<String, Any>("name" to name)
             if (avatar != null) {
                 updates["photoGeneration"] = checkNotNull(avatar["generation"])
                 transaction.set(ref.collection("assets").document("avatar"), avatar)
             }
+            if (updateInvite) transaction.update(inviteRef, "name", name)
             transaction.update(ref, updates)
+        }.awaitResult()
+    }
+
+    suspend fun promoteGroupMember(groupId: String, memberUid: String) {
+        val uid = account().uid
+        val ref = group(groupId)
+        db.runTransaction { transaction ->
+            val current = transaction.get(ref)
+            val summary = current.toGroup()
+            if (!summary.isAdmin(uid)) throw SocialOperationException(R.string.group_admin_required)
+            if (memberUid !in current.ids("memberIds")) throw SocialOperationException(R.string.group_member_unavailable)
+            if (!summary.isAdmin(memberUid)) {
+                transaction.update(ref, "adminIds", FieldValue.arrayUnion(memberUid))
+            }
+        }.awaitResult()
+    }
+
+    suspend fun removeGroupMember(groupId: String, memberUid: String) {
+        val uid = account().uid
+        val ref = group(groupId)
+        db.runTransaction { transaction ->
+            val current = transaction.get(ref)
+            val summary = current.toGroup()
+            if (!summary.isAdmin(uid)) throw SocialOperationException(R.string.group_admin_required)
+            if (memberUid == summary.ownerUid || memberUid == uid || memberUid !in current.ids("memberIds")) {
+                throw SocialOperationException(R.string.group_member_unavailable)
+            }
+            val updates = mutableMapOf<String, Any>("memberIds" to FieldValue.arrayRemove(memberUid))
+            if (memberUid in summary.adminIds) updates["adminIds"] = FieldValue.arrayRemove(memberUid)
+            transaction.update(ref, updates)
+            transaction.update(membership(memberUid), mapOf(
+                "groupIds" to FieldValue.arrayRemove(groupId), "changedGroupId" to groupId, "inviteToken" to null,
+            ))
         }.awaitResult()
     }
 
@@ -233,8 +448,14 @@ internal class FirebaseSocialRepository(
         db.runTransaction { transaction ->
             val ids = transaction.get(entry).ids("groupIds")
             if (groupId in ids) {
-                val remaining = transaction.get(ref).ids("memberIds") - uid
-                transaction.update(ref, mapOf("memberIds" to remaining, "ownerUid" to remaining.firstOrNull()))
+                val current = transaction.get(ref)
+                val remaining = current.ids("memberIds") - uid
+                val owner = if (current.getString("ownerUid") == uid) remaining.firstOrNull() else current.getString("ownerUid")
+                val updates = mutableMapOf<String, Any?>("memberIds" to remaining, "ownerUid" to owner)
+                val admins = current.ids("adminIds")
+                val remainingAdmins = admins.filterNot { it == uid || it == owner }
+                if (admins != remainingAdmins) updates["adminIds"] = remainingAdmins
+                transaction.update(ref, updates)
                 transaction.set(entry, membershipData(ids - groupId, groupId))
             }
         }.awaitResult()
@@ -265,15 +486,28 @@ internal class FirebaseSocialRepository(
         return checkNotNull(snapshot.getBlob("image")).toBytes()
     }
 
-    suspend fun loadOlderMessages(groupId: String, oldestMessageId: String): List<GroupMessage> {
+    suspend fun loadOlderMessages(groupId: String, oldestMessageId: String, cutoff: Long): List<GroupMessage> {
         val cursor = messages(groupId).document(oldestMessageId).get().awaitResult()
         if (!cursor.exists()) return emptyList()
-        return messages(groupId)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
+        return recentMessages(groupId, cutoff)
             .limit(50)
             .startAfter(cursor)
             .get().awaitResult().documents.mapNotNull { it.toMessage() }
     }
+
+    suspend fun deleteExpiredMessages(groupId: String, cutoff: Long) {
+        val expired = messages(groupId).whereLessThan("createdAt", Timestamp(Date(cutoff))).limit(100)
+        while (true) {
+            val page = expired.get(Source.SERVER).awaitResult()
+            if (page.isEmpty) return
+            db.runBatch { batch -> page.documents.forEach { batch.delete(it.reference) } }.awaitResult()
+            if (page.size() < 100) return
+        }
+    }
+
+    private fun recentMessages(groupId: String, cutoff: Long) = messages(groupId)
+        .whereGreaterThanOrEqualTo("createdAt", Timestamp(Date(cutoff)))
+        .orderBy("createdAt", Query.Direction.DESCENDING)
 
     private fun loadingSnapshots(ref: DocumentReference): Flow<DocumentSnapshot?> = flow {
         emit(null)
@@ -290,22 +524,33 @@ internal class FirebaseSocialRepository(
 
     private fun account() = auth.currentUser ?: throw SocialOperationException(R.string.auth_required)
     private fun profile(uid: String) = db.collection("profiles").document(uid)
+    private fun directory(uid: String) = db.collection("profileDirectory").document(uid)
     private fun membership(uid: String) = db.collection("memberships").document(uid)
     private fun group(id: String) = db.collection("groups").document(id)
     private fun messages(id: String) = group(id).collection("messages")
     private fun invite(token: String) = db.collection("groupInviteLinks").document(token)
+    private fun bodyProfile(uid: String) = db.collection("bodyProfiles").document(uid)
 
     private fun ensureProfile(transaction: Transaction, uid: String, fallbackNick: String?) {
         val ref = profile(uid)
         if (!transaction.get(ref).exists()) {
             val nick = fallbackNick?.takeIf(String::isNotBlank) ?: throw SocialOperationException(R.string.complete_profile)
+            if (!isValidNick(nick)) throw SocialOperationException(R.string.nick_format)
             transaction.set(ref, mapOf("nick" to nick))
+            transaction.set(directory(uid), directoryData(nick, false, null))
         }
     }
 
     private fun requireGroupSpace(ids: List<String>) {
         if (ids.size >= 3) throw SocialOperationException(R.string.group_limit_reached)
     }
+
+    private fun directoryData(nick: String, bodyPublic: Boolean, generation: String?) = mapOf(
+        "nick" to nick,
+        "searchNick" to nick.lowercase(Locale.ROOT),
+        "bodyPublic" to bodyPublic,
+        "photoGeneration" to generation.takeIf { bodyPublic },
+    )
 
     private fun membershipData(ids: List<String>, changed: String, token: String? = null) =
         mapOf("groupIds" to ids, "changedGroupId" to changed, "inviteToken" to token)
@@ -331,7 +576,8 @@ internal class FirebaseSocialRepository(
 
     private fun DocumentSnapshot.toProfile(): AccountProfile {
         val generation = getString("photoGeneration")
-        return AccountProfile(id, getString("nick").orEmpty(), "avatars/$id".takeIf { generation != null }, generation)
+        return AccountProfile(id, getString("nick").orEmpty(), "avatars/$id".takeIf { generation != null },
+            generation, bodyPublic = getBoolean("bodyPublic") == true)
     }
 
     private fun DocumentSnapshot.toGroup(): GroupSummary {
@@ -339,12 +585,22 @@ internal class FirebaseSocialRepository(
         return GroupSummary(
             id, getString("name").orEmpty(), getString("ownerUid").orEmpty(),
             getString("timeZone") ?: "Europe/Lisbon", "groups/$id/assets/avatar".takeIf { generation != null }, generation,
+            adminIds = ids("adminIds"), inviteCode = getString("inviteCode"),
         )
     }
 
     private fun DocumentSnapshot.ids(field: String) = (get(field) as? List<*>).orEmpty().filterIsInstance<String>()
 
     private val random = SecureRandom()
+
+    private fun DocumentSnapshot.toBodyProfile(): SharedBodyProfile {
+        val values = get("ranks") as? Map<*, *>
+        val ranks = MuscleGroup.entries.mapNotNull { group ->
+            val stored = values?.get(group.name)
+            MuscleRank.entries.firstOrNull { it.name == stored }?.let { group to it }
+        }.toMap()
+        return SharedBodyProfile(getString("figure") ?: "MALE", ranks)
+    }
 
     private fun DocumentSnapshot.toMessage(): GroupMessage? {
         val timestamp = getTimestamp("createdAt") ?: return null

@@ -1,6 +1,5 @@
 package com.compileerezacheng.trainus.ui.workout
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -85,6 +83,12 @@ internal fun localizedExerciseName(exercise: Exercise): String =
     catalogById[exercise.id]?.let { stringResource(it.name) } ?: exercise.name
 
 @Composable
+internal fun ExerciseIllustration(exercise: Exercise, modifier: Modifier = Modifier) {
+    val art = catalogById[exercise.id]?.art ?: return
+    TransparentExerciseArt(art, modifier)
+}
+
+@Composable
 internal fun ExercisePicker(exercises: List<Exercise>, onDismiss: () -> Unit, onSelect: (Exercise) -> Unit) {
     var machinesOnly by rememberSaveable { mutableStateOf(false) }
     val grid = rememberLazyGridState()
@@ -124,13 +128,7 @@ internal fun ExercisePicker(exercises: List<Exercise>, onDismiss: () -> Unit, on
                     items(options, key = { it.id }) { exercise ->
                         val entry = catalogById[exercise.id]
                         Card(onClick = { onSelect(exercise) }, modifier = Modifier.testTag("exercise-option-${exercise.id}")) {
-                            entry?.let {
-                                Image(
-                                    painterResource(it.art),
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxWidth().aspectRatio(1.5f),
-                                )
-                            }
+                            ExerciseIllustration(exercise, Modifier.fillMaxWidth().aspectRatio(1.5f))
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(localizedExerciseName(exercise), style = MaterialTheme.typography.titleMedium)
                                 Text(

@@ -2,13 +2,24 @@ package com.compileerezacheng.trainus
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,12 +28,12 @@ import com.compileerezacheng.trainus.domain.Exercise
 import com.compileerezacheng.trainus.domain.ExerciseSet
 import com.compileerezacheng.trainus.domain.MuscleGroup
 import com.compileerezacheng.trainus.domain.User
+import com.compileerezacheng.trainus.ui.body.BodyFigure
 import com.compileerezacheng.trainus.ui.body.BodyScreen
 import com.compileerezacheng.trainus.ui.theme.TrainUsTheme
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -43,7 +54,7 @@ class BodyFigureProgressTest {
     }
 
     @Test
-    fun figureLabelsShowAndRefreshWeightAndRankWithoutOverlap() = runBlocking {
+    fun tappingMusclesChangesDetailsAndRankColorsFitWithoutScrolling() = runBlocking {
         val user = User("body-test-${UUID.randomUUID()}", "Treinador")
         val bench = Exercise("bench-press", "Supino", setOf(MuscleGroup.CHEST))
         val set = ExerciseSet(bench, 8, 120.0)
@@ -55,41 +66,37 @@ class BodyFigureProgressTest {
             scenario.onActivity { activity ->
                 activity.setContent {
                     TrainUsTheme(darkTheme = false, dynamicColor = false) {
-                        BodyScreen(user, repository, context)
+                        Box(Modifier.size(320.dp, 260.dp)) {
+                            BodyScreen(user, repository, BodyFigure.FEMALE)
+                        }
                     }
                 }
             }
-            waitForLabel("body-label-CHEST", "120 kg")
-            val frontTags = listOf("SHOULDERS", "BICEPS", "CHEST", "ABS", "QUADRICEPS")
-            val backTags = listOf("UPPER_BACK", "LATS", "LOWER_BACK", "TRICEPS", "HAMSTRINGS", "CALVES", "GLUTES", "TRAPS")
-            compose.onNodeWithTag("body-art-MALE-FRONT").assertExists()
-            compose.onNodeWithTag("body-label-FOREARMS").assertExists()
-            backTags.forEach { compose.onNodeWithTag("body-label-$it").assertDoesNotExist() }
-            val bounds = frontTags.map { tag ->
-                compose.onNodeWithTag("body-label-$tag").fetchSemanticsNode().boundsInRoot
-            }
-            for (left in bounds.indices) for (right in left + 1 until bounds.size) {
-                val a = bounds[left]
-                val b = bounds[right]
-                assertFalse(a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)
-            }
-            val initialDescription = compose.onNodeWithTag("body-label-CHEST")
-                .fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
-            assertTrue(initialDescription.contains("Diamante"))
+            waitForArt("body-art-FEMALE-FRONT")
+            val art = compose.onNodeWithTag("body-art-FEMALE-FRONT").assertIsDisplayed()
+            val details = compose.onNodeWithTag("body-muscle-details").assertIsDisplayed()
+            assertTrue(art.fetchSemanticsNode().boundsInRoot.right < details.fetchSemanticsNode().boundsInRoot.left)
+            compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+                .assertCountEquals(0)
+            compose.onNodeWithTag("body-label-CHEST").assertDoesNotExist()
+            compose.onNodeWithText("Peito").assertIsDisplayed()
+            compose.onNodeWithText("Diamante").assertIsDisplayed()
+            compose.onNodeWithText("Peso máximo: 120 kg").assertIsDisplayed()
+            val pixels = art.captureToImage().toPixelMap()
+            val chest = pixels[(pixels.width * .42f).toInt(), (pixels.height * .27f).toInt()]
+            assertTrue(chest.blue - chest.red > .18f)
+
+            art.performTouchInput { click(Offset(width * .50f, height * .38f)) }
+            compose.onNodeWithText("Abdominais").assertIsDisplayed()
+            compose.onNodeWithText("Sem registo").assertIsDisplayed()
             compose.onNodeWithTag("rank-guide").performClick()
             compose.onNodeWithText("40–79 pontos").assertExists()
             compose.onNodeWithText("Fechar").performClick()
 
-            compose.onNodeWithText("Feminina").performClick()
-            compose.onNodeWithTag("body-art-FEMALE-FRONT").assertExists()
-            compose.onNodeWithTag("body-label-CHEST").assertTextContains("120 kg", substring = true)
             compose.onNodeWithTag("body-side-BACK").performClick()
-            compose.onNodeWithTag("body-art-FEMALE-BACK").assertExists()
-            compose.onNodeWithTag("body-label-FOREARMS").assertExists()
-            backTags.forEach { compose.onNodeWithTag("body-label-$it").assertExists() }
-            frontTags.forEach { compose.onNodeWithTag("body-label-$it").assertDoesNotExist() }
-            compose.onNodeWithText("Masculina").performClick()
-            compose.onNodeWithTag("body-art-MALE-BACK").assertExists()
+            compose.onNodeWithTag("body-art-FEMALE-BACK")
+                .performTouchInput { click(Offset(width * .42f, height * .48f)) }
+            compose.onNodeWithText("Glúteos").assertIsDisplayed()
         }
 
         repository.updateCompletedWorkout(user.id, completed.id, listOf(set.copy(weightKg = 0.0)))
@@ -97,29 +104,24 @@ class BodyFigureProgressTest {
             scenario.onActivity { activity ->
                 activity.setContent {
                     TrainUsTheme(darkTheme = true, dynamicColor = false) {
-                        BodyScreen(user, repository, context)
+                        BodyScreen(user, repository, BodyFigure.FEMALE)
                     }
                 }
             }
-            compose.waitUntil(5_000) {
-                compose.onAllNodes(hasTestTag("body-side-FRONT"), useUnmergedTree = true)
-                    .fetchSemanticsNodes().isNotEmpty()
-            }
-            compose.onNodeWithTag("body-side-FRONT", useUnmergedTree = true).performClick()
-            waitForLabel("body-label-CHEST", "0 kg")
-            compose.onNodeWithTag("body-rank-CHEST", useUnmergedTree = true).assertExists()
-            val description = compose.onNodeWithTag("body-label-CHEST")
-                .fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
-            assertTrue(description.contains("Bronze"))
+            waitForArt("body-art-FEMALE-BACK")
+            compose.onNodeWithTag("body-side-FRONT").performClick()
+            compose.onNodeWithText("Peito").assertIsDisplayed()
+            compose.onNodeWithText("Bronze").assertIsDisplayed()
+            compose.onNodeWithText("Peso máximo: 0 kg").assertIsDisplayed()
+            val pixels = compose.onNodeWithTag("body-art-FEMALE-FRONT").captureToImage().toPixelMap()
+            val chest = pixels[(pixels.width * .42f).toInt(), (pixels.height * .27f).toInt()]
+            assertTrue(chest.red - chest.blue > .10f)
         }
     }
 
-    private fun waitForLabel(tag: String, text: String) {
+    private fun waitForArt(tag: String) {
         compose.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                compose.onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.Text]
-                    .joinToString().contains(text)
-            }.getOrDefault(false)
+            compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
         }
     }
 }

@@ -1,6 +1,15 @@
 package com.compileerezacheng.trainus.domain
 
-data class AccountProfile(val uid: String, val nick: String, val photoPath: String?, val photoGeneration: String? = null)
+import java.time.Instant
+import java.time.ZoneOffset
+
+data class AccountProfile(
+    val uid: String,
+    val nick: String,
+    val photoPath: String?,
+    val photoGeneration: String? = null,
+    val bodyPublic: Boolean = false,
+)
 
 data class GroupSummary(
     val id: String,
@@ -9,14 +18,10 @@ data class GroupSummary(
     val timeZone: String,
     val photoPath: String? = null,
     val photoGeneration: String? = null,
-)
-
-internal object GroupInviteLink {
-    private val pattern = Regex("trainus://invite/([a-f0-9]{48})")
-
-    fun parse(link: String): String? = pattern.matchEntire(link.trim())?.groupValues?.get(1)
-
-    fun url(token: String): String = "trainus://invite/$token"
+    val adminIds: List<String> = emptyList(),
+    val inviteCode: String? = null,
+) {
+    fun isAdmin(uid: String): Boolean = uid == ownerUid || uid in adminIds
 }
 
 data class GroupMember(val uid: String, val nick: String, val photoPath: String?, val photoGeneration: String? = null)
@@ -28,3 +33,27 @@ data class GroupMessage(
     val text: String,
     val createdAtMillis: Long,
 )
+
+internal object GroupInviteCode {
+    const val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    const val length = 5
+
+    fun parse(input: String): String? = input.trim().uppercase(java.util.Locale.ROOT)
+        .takeIf { it.length == length && it.all(alphabet::contains) }
+}
+
+internal data class SharedBodyProfile(
+    val figure: String = "MALE",
+    val ranks: Map<MuscleGroup, MuscleRank> = emptyMap(),
+)
+
+internal data class Friendship(val id: String, val fromUid: String, val toUid: String, val accepted: Boolean) {
+    fun otherUid(uid: String): String = if (fromUid == uid) toUid else fromUid
+}
+
+internal const val defaultChatRetentionDays = 7
+
+// Use the same UTC day boundary as the Firestore security rules.
+internal fun chatRetentionCutoff(days: Int, now: Instant = Instant.now()): Long =
+    now.atZone(ZoneOffset.UTC).toLocalDate().minusDays(days.toLong() - 1)
+        .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()

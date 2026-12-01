@@ -1,12 +1,9 @@
 *.iml
 .gradle
+/.kotlin/
 /local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
+/.idea/*
+!/.idea/.gitignore
 .DS_Store
 /build
 /captures
@@ -14,5 +11,9 @@
 .cxx
 local.properties
 /functions/node_modules
+/functions/*-debug.log
 /.firebase
 /CONTEXTO_CONTINUACAO.md
+/APKs/
+*.apk
+*.aab

@@ -1,6 +1,7 @@
 package com.compileerezacheng.trainus.ui
 
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -29,23 +31,33 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.compileerezacheng.trainus.R
 import com.compileerezacheng.trainus.data.FirebaseSocialRepository
 import com.compileerezacheng.trainus.data.ProfileLoadState
 import com.compileerezacheng.trainus.data.LocalWorkoutRepository
+import com.compileerezacheng.trainus.data.SocialListState
 import com.compileerezacheng.trainus.data.saveDisplayName
 import com.compileerezacheng.trainus.domain.AccountProfile
+import com.compileerezacheng.trainus.domain.SharedBodyProfile
+import com.compileerezacheng.trainus.domain.MuscleGroup
+import com.compileerezacheng.trainus.domain.MuscleRank
 import com.compileerezacheng.trainus.domain.User
+import com.compileerezacheng.trainus.domain.calculateMuscleRanking
+import com.compileerezacheng.trainus.domain.isValidNick
 import com.compileerezacheng.trainus.ui.auth.AuthScreen
 import com.compileerezacheng.trainus.ui.body.BodyScreen
+import com.compileerezacheng.trainus.ui.body.readBodyFigure
+import com.compileerezacheng.trainus.ui.body.saveBodyFigure
 import com.compileerezacheng.trainus.ui.groups.GroupDetailScreen
 import com.compileerezacheng.trainus.ui.groups.GroupInviteDialog
 import com.compileerezacheng.trainus.ui.groups.GroupsHomeScreen
 import com.compileerezacheng.trainus.ui.profile.EditProfileScreen
+import com.compileerezacheng.trainus.ui.profile.FriendsScreen
+import com.compileerezacheng.trainus.ui.profile.NotificationsScreen
+import com.compileerezacheng.trainus.ui.profile.OtherProfileScreen
 import com.compileerezacheng.trainus.ui.profile.ProfileScreen
+import com.compileerezacheng.trainus.ui.profile.ProfileSettingsScreen
 import com.compileerezacheng.trainus.ui.workout.WorkoutPage
 import com.compileerezacheng.trainus.ui.workout.WorkoutScreen
 import com.google.firebase.auth.FirebaseAuth
@@ -57,8 +69,8 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun TrainUsApp(
     repository: LocalWorkoutRepository,
-    inviteToken: String? = null,
-    onInviteHandled: () -> Unit = {},
+    blackTheme: Boolean = false,
+    onBlackThemeChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val social = remember(context) { FirebaseSocialRepository(context.applicationContext) }
@@ -103,9 +115,11 @@ internal fun TrainUsApp(
             is ProfileLoadState.Unavailable -> state.cachedProfile
             else -> null
         }
-        val profile = storedProfile ?: authNick?.let { AccountProfile(account.uid, it, photoPath = null) }
+        val validAuthNick = authNick?.takeIf(::isValidNick)
+        val fallbackNick = if (state is ProfileLoadState.Unavailable) authNick else validAuthNick
+        val profile = storedProfile ?: fallbackNick?.let { AccountProfile(account.uid, it, photoPath = null) }
         LaunchedEffect(account.uid, state == ProfileLoadState.Missing, authNick) {
-            val name = authNick
+            val name = validAuthNick
             if (state == ProfileLoadState.Missing && name != null) {
                 try {
                     social.createProfile(name)
@@ -121,15 +135,16 @@ internal fun TrainUsApp(
                 profile = profile,
                 repository = repository,
                 social = social,
-                incomingInviteToken = inviteToken,
-                onInviteHandled = onInviteHandled,
+                profileReady = state is ProfileLoadState.Ready,
+                blackTheme = blackTheme,
+                onBlackThemeChange = onBlackThemeChange,
             )
             state == ProfileLoadState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
             state == ProfileLoadState.Missing -> ProfileSetupScreen(
                 account = account,
-                initialNick = signupDraftNick?.takeIf { signupDraftUid == account.uid }.orEmpty(),
+                initialNick = (signupDraftNick?.takeIf { signupDraftUid == account.uid } ?: authNick).orEmpty(),
                 onSaved = { nick ->
                     authNick = nick
                     signupDraftUid = null
@@ -161,6 +176,7 @@ private fun ProfileSetupScreen(account: FirebaseUser, initialNick: String, onSav
     var error by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf(false) }
     val saveError = stringResource(R.string.profile_save_failed)
+    val invalidNick = nick.isNotEmpty() && !isValidNick(nick)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.profile_setup_title), style = MaterialTheme.typography.headlineSmall)
@@ -169,16 +185,18 @@ private fun ProfileSetupScreen(account: FirebaseUser, initialNick: String, onSav
             onValueChange = { nick = it; error = null },
             label = { Text(stringResource(R.string.nick)) },
             enabled = !pending,
+            isError = invalidNick,
+            supportingText = if (invalidNick) ({ Text(stringResource(R.string.nick_format)) }) else null,
             singleLine = true,
         )
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         androidx.compose.material3.Button(
-            enabled = !pending && nick.trim().length in 1..40,
+            enabled = !pending && isValidNick(nick),
             onClick = {
                 pending = true
                 scope.launch {
                     try {
-                        val name = nick.trim()
+                        val name = nick
                         account.saveDisplayName(name)
                         onSaved(name)
                     } catch (cancelled: CancellationException) {
@@ -202,24 +220,86 @@ private enum class AppDestination(val label: Int, val icon: Int) {
     TRAINING(R.string.tab_workout, R.drawable.ic_workout),
     HISTORY(R.string.tab_history, R.drawable.ic_history),
     BODY(R.string.tab_body, R.drawable.ic_body),
-    PROFILE(R.string.tab_profile, R.drawable.ic_profile),
+    FRIENDS(R.string.tab_friends, R.drawable.ic_friends),
 }
+
+private enum class OwnProfilePage { PROFILE, EDIT, SETTINGS }
 
 @Composable
 private fun AppShell(
     profile: AccountProfile,
     repository: LocalWorkoutRepository,
     social: FirebaseSocialRepository,
-    incomingInviteToken: String?,
-    onInviteHandled: () -> Unit,
+    profileReady: Boolean,
+    blackTheme: Boolean,
+    onBlackThemeChange: (Boolean) -> Unit,
 ) {
     var destination by rememberSaveable(profile.uid) { mutableStateOf(AppDestination.GROUPS) }
     var selectedGroupId by rememberSaveable(profile.uid) { mutableStateOf<String?>(null) }
-    var pastedInviteToken by rememberSaveable(profile.uid) { mutableStateOf<String?>(null) }
-    var editingProfile by rememberSaveable(profile.uid) { mutableStateOf(false) }
+    var pendingInvite by rememberSaveable(profile.uid) { mutableStateOf<String?>(null) }
+    var viewingProfile by rememberSaveable(profile.uid) { mutableStateOf<String?>(null) }
+    var viewingNotifications by rememberSaveable(profile.uid) { mutableStateOf(false) }
+    var profilePage by rememberSaveable(profile.uid) { mutableStateOf(OwnProfilePage.PROFILE) }
     val stateHolder = rememberSaveableStateHolder()
     val user = remember(profile.uid, profile.nick) { User(profile.uid, profile.nick) }
     val context = LocalContext.current
+    var figure by remember(profile.uid) { mutableStateOf(context.readBodyFigure(profile.uid)) }
+    var rankRevision by remember(profile.uid) { mutableStateOf(0) }
+    var friendRetry by remember(profile.uid) { mutableStateOf(0) }
+    var ranks by remember(profile.uid) { mutableStateOf<Map<MuscleGroup, MuscleRank>?>(null) }
+    var loadedRanks by remember(profile.uid) { mutableStateOf(false) }
+    val friendships by remember(profile.uid, social, friendRetry) { social.observeFriendships(profile.uid) }
+        .collectAsState(SocialListState(loading = true))
+    val incomingRequests = friendships.items.count { !it.accepted && it.toUid == profile.uid }
+    val syncedBody by remember(profile.uid, social) { social.observeBodyProfile(profile.uid) }.collectAsState(null)
+    val ownBody = SharedBodyProfile(figure.name, ranks ?: syncedBody?.ranks.orEmpty())
+
+    LaunchedEffect(profile.uid, profileReady, profile.nick, profile.photoGeneration, friendRetry) {
+        if (profileReady) {
+            try {
+                social.syncProfileDirectory(profile.uid)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("TrainUsApp", "Could not synchronize the user directory", failure)
+            }
+        }
+    }
+
+    LaunchedEffect(repository, profile.uid, rankRevision) {
+        try {
+            val history = repository.getWorkoutHistory(profile.uid)
+            ranks = if (history.isEmpty()) null else calculateMuscleRanking(user, history)
+                .filter { it.rank != MuscleRank.NONE }
+                .associate { it.muscleGroup to it.rank }
+            loadedRanks = true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w("TrainUsApp", "Could not read the user's body ranks", failure)
+        }
+    }
+    LaunchedEffect(profile.uid, profileReady, loadedRanks, figure, ranks) {
+        if (profileReady && loadedRanks) {
+            try {
+                social.publishBodyProfile(profile.uid, figure.name, ranks)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("TrainUsApp", "Could not share the user's body ranks", failure)
+            }
+        }
+    }
+    fun openProfile(uid: String) {
+        profilePage = OwnProfilePage.PROFILE
+        viewingProfile = uid
+    }
+    fun openNotifications() {
+        if (friendships.unavailable) friendRetry++
+        viewingNotifications = true
+    }
+    BackHandler(enabled = viewingProfile != null && profilePage == OwnProfilePage.PROFILE) { viewingProfile = null }
+    BackHandler(enabled = viewingNotifications && viewingProfile == null) { viewingNotifications = false }
 
     Scaffold(
         bottomBar = {
@@ -229,7 +309,9 @@ private fun AppShell(
                         selected = destination == tab,
                         onClick = {
                             destination = tab
-                            if (tab == AppDestination.PROFILE) editingProfile = false
+                            profilePage = OwnProfilePage.PROFILE
+                            viewingProfile = null
+                            viewingNotifications = false
                         },
                         icon = { Icon(painterResource(tab.icon), contentDescription = null) },
                         label = { Text(stringResource(tab.label)) },
@@ -239,13 +321,45 @@ private fun AppShell(
             }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            Text(
-                stringResource(R.string.app_name),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp).semantics { heading() },
-            )
-            Box(Modifier.weight(1f)) {
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            val viewedUid = viewingProfile
+            if (viewedUid != null) {
+                stateHolder.SaveableStateProvider("${profile.uid}-profile-$viewedUid") {
+                    if (viewedUid != profile.uid) {
+                        OtherProfileScreen(viewedUid, profile, ownBody, social, friendships) { viewingProfile = null }
+                    } else {
+                        when (profilePage) {
+                            OwnProfilePage.PROFILE -> ProfileScreen(
+                                profile, social,
+                                onEdit = { profilePage = OwnProfilePage.EDIT },
+                                onBack = { viewingProfile = null },
+                                onSettings = { profilePage = OwnProfilePage.SETTINGS },
+                            )
+                            OwnProfilePage.EDIT -> EditProfileScreen(profile, social) {
+                                profilePage = OwnProfilePage.PROFILE
+                            }
+                            OwnProfilePage.SETTINGS -> ProfileSettingsScreen(
+                                profile.uid, social, figure,
+                                onFigureChange = {
+                                    context.saveBodyFigure(profile.uid, it)
+                                    figure = it
+                                },
+                                blackTheme = blackTheme,
+                                onBlackThemeChange = onBlackThemeChange,
+                                onBack = { profilePage = OwnProfilePage.PROFILE },
+                            )
+                        }
+                    }
+                }
+            } else if (viewingNotifications) {
+                stateHolder.SaveableStateProvider("${profile.uid}-notifications") {
+                    NotificationsScreen(
+                        profile.uid, social, friendships, ::openProfile,
+                        onRetry = { friendRetry++ },
+                        onBack = { viewingNotifications = false },
+                    )
+                }
+            } else {
                 stateHolder.SaveableStateProvider("${profile.uid}-${destination.name}") {
                     when (destination) {
                         AppDestination.GROUPS -> {
@@ -253,11 +367,20 @@ private fun AppShell(
                             if (groupId == null) {
                                 GroupsHomeScreen(
                                     profile, social, repository,
-                                    onOpenInvite = { pastedInviteToken = it },
+                                    onOpenInvite = { pendingInvite = it },
+                                    onOpenOwnProfile = { openProfile(profile.uid) },
+                                    incomingRequests = incomingRequests,
+                                    onOpenNotifications = ::openNotifications,
+                                    onProgressChanged = { rankRevision++ },
                                     onOpenGroup = { selectedGroupId = it },
                                 )
                             } else {
-                                GroupDetailScreen(groupId, profile.uid, social, onBack = { selectedGroupId = null })
+                                GroupDetailScreen(
+                                    groupId, profile, social, onOpenProfile = ::openProfile,
+                                    incomingRequests = incomingRequests,
+                                    onOpenNotifications = ::openNotifications,
+                                    onBack = { selectedGroupId = null },
+                                )
                             }
                         }
                         AppDestination.TRAINING -> WorkoutScreen(
@@ -265,40 +388,32 @@ private fun AppShell(
                             user = user,
                             page = WorkoutPage.TRAINING,
                             modifier = Modifier.fillMaxSize(),
+                            onProgressChanged = { rankRevision++ },
                         )
                         AppDestination.HISTORY -> WorkoutScreen(
                             repository = repository,
                             user = user,
                             page = WorkoutPage.HISTORY,
                             modifier = Modifier.fillMaxSize(),
+                            onProgressChanged = { rankRevision++ },
                         )
-                        AppDestination.BODY -> BodyScreen(user, repository, context)
-                        AppDestination.PROFILE -> if (editingProfile) {
-                            EditProfileScreen(profile, social) {
-                                editingProfile = false
-                            }
-                        } else {
-                            ProfileScreen(profile, social) { editingProfile = true }
-                        }
+                        AppDestination.BODY -> BodyScreen(user, repository, figure)
+                        AppDestination.FRIENDS -> FriendsScreen(profile.uid, social, friendships, ::openProfile)
                     }
                 }
             }
         }
     }
-    (incomingInviteToken ?: pastedInviteToken)?.let { token ->
-        fun closeInvite() {
-            pastedInviteToken = null
-            if (incomingInviteToken != null) onInviteHandled()
-        }
+    pendingInvite?.let { token ->
         key(token) {
             GroupInviteDialog(
                 token, social,
                 onJoin = { groupId ->
                     selectedGroupId = groupId
                     destination = AppDestination.GROUPS
-                    closeInvite()
+                    pendingInvite = null
                 },
-                onClose = ::closeInvite,
+                onClose = { pendingInvite = null },
             )
         }
     }
