@@ -6,14 +6,19 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.compileerezacheng.trainus.data.LocalWorkoutRepository
@@ -57,7 +62,7 @@ class FirebaseAppFlowTest {
             )
         }
         auth.signOut()
-        val nick = "Treinadora ${UUID.randomUUID().toString().take(6)}"
+        val nick = "Treinadora${UUID.randomUUID().toString().take(6)}"
         val email = "trainus-${UUID.randomUUID()}@example.test"
         val password = "secret123"
         val firestore = FirebaseFirestore.getInstance()
@@ -66,23 +71,41 @@ class FirebaseAppFlowTest {
         try {
             scenario = ActivityScenario.launch(MainActivity::class.java)
             waitForTag("auth-submit")
-            compose.onNodeWithTag("auth-nick").performTextInput(nick)
+            compose.onNodeWithTag("auth-nick").performTextInput("$nick teste")
             compose.onNodeWithTag("auth-email").performTextInput(email)
             compose.onNodeWithTag("auth-password").performTextInput(password)
-            compose.onNodeWithTag("auth-submit").performClick()
+            closeSoftKeyboard()
+            compose.onNodeWithTag("auth-submit").assertIsNotEnabled()
+            compose.onNodeWithTag("body-figure-option-FEMALE").performScrollTo().performClick()
+            compose.onNodeWithTag("auth-submit").assertIsNotEnabled()
+            compose.onNodeWithTag("auth-nick").performScrollTo().performTextReplacement(nick)
+            compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
             waitForText("Grupos")
+            compose.onNodeWithTag("nav-NOTIFICATIONS").performClick()
+            waitForText("Notificações")
+            compose.onNodeWithContentDescription("Voltar").performClick()
+            compose.onNodeWithTag("nav-BODY").performClick()
+            waitForTag("body-art-FEMALE-FRONT")
+            compose.onNodeWithTag("nav-GROUPS").performClick()
             compose.onNodeWithTag("nav-PROFILE").performClick()
             waitForText(nick)
-            compose.onNodeWithText("Terminar sessão").performClick()
+            compose.onNodeWithTag("profile-settings").performClick()
+            compose.onNodeWithTag("body-figure-option-FEMALE").assertIsSelected()
+            compose.onNodeWithTag("body-figure-option-MALE").performScrollTo().performClick()
+            compose.onNodeWithText("Terminar sessão").performScrollTo().performClick()
             waitForText("Criar conta")
 
-            compose.onNodeWithText("Já tenho conta").performClick()
+            compose.onNodeWithText("Já tenho conta").performScrollTo().performClick()
+            compose.onNodeWithTag("body-figure-option-FEMALE").assertDoesNotExist()
             compose.onNodeWithTag("auth-email").performTextReplacement(email)
             compose.onNodeWithTag("auth-password").performTextReplacement(password)
             compose.onNodeWithTag("auth-submit").performClick()
             waitForText("Grupos")
             scenario.onActivity { createdUid = auth.currentUser?.uid }
             val uid = checkNotNull(createdUid)
+            compose.onNodeWithTag("nav-BODY").performClick()
+            waitForTag("body-art-MALE-FRONT")
+            compose.onNodeWithTag("nav-GROUPS").performClick()
             compose.onNodeWithTag("nav-PROFILE").performClick()
             waitForText(nick)
 
@@ -143,6 +166,7 @@ class FirebaseAppFlowTest {
                 }
                 context.getSharedPreferences("profile-cache", 0).edit()
                     .remove("$uid.nick").remove("$uid.photoPath").remove("$uid.photoGeneration").apply()
+                context.deleteSharedPreferences("body-$uid")
             }
         }
     }
@@ -173,8 +197,8 @@ class FirebaseAppFlowTest {
                     auth.createUserWithEmailAndPassword("spark-${UUID.randomUUID()}@example.test", "local-test-123")
                         .awaitResult().user,
                 )
-                account.saveDisplayName("Perfil Spark")
-                social.updateProfile("Nome atualizado", avatar)
+                account.saveDisplayName("PerfilSpark")
+                social.updateProfile("NomeAtualizado", avatar)
                 assertTrue(social.readProfilePhoto("avatars/${account.uid}").isNotEmpty())
                 account.uid
             }
@@ -190,8 +214,8 @@ class FirebaseAppFlowTest {
                 compose.onNodeWithTag("group-${group.id}").performClick()
                 waitForTag("group-open-details")
                 compose.onNodeWithTag("group-open-details").performClick()
-                waitForText("Nome atualizado")
-                waitForText("Admin")
+                waitForText("NomeAtualizado")
+                waitForText("Dono")
                 compose.onNodeWithTag("edit-group").performClick()
                 compose.onNodeWithTag("edit-group-name").performTextReplacement("Grupo editado")
                 compose.onNodeWithText("Guardar").performClick()
@@ -200,8 +224,10 @@ class FirebaseAppFlowTest {
                 runBlocking {
                     social.updateGroup(group.id, "Grupo com fotografia", avatar)
                     assertTrue(social.readProfilePhoto("groups/${group.id}/assets/avatar").isNotEmpty())
-                    val token = social.createGroupInviteLink(group.id)
-                    assertEquals("Grupo com fotografia", social.previewGroupInviteLink(token))
+                    val token = checkNotNull(social.groupInviteCode(group.id))
+                    assertEquals(5, token.length)
+                    assertEquals(token, social.groupInviteCode(group.id))
+                    assertEquals("Grupo com fotografia", social.previewGroupInviteCode(token))
                 }
                 waitForText("Grupo com fotografia")
                 compose.onNodeWithText("Sair do grupo").performClick()

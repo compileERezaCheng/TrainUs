@@ -45,4 +45,12 @@ trainusFirebaseApiKey=your-api-key
 trainusFirebaseEmulators=false
 ```
 
-Group invitation links use the `trainus://invite/<token>` Android URI and expire after seven days. In messaging apps that display it as text, copy the link into **Grupos → Entrar por link**.
+Group members can copy a five-character invite code from the group details. The code is shared by the group and expires seven days after creation. Enter it under **Grupos → Entrar por código**.
+
+Signed-in users can find profiles by nickname or UID and send friend requests. The search directory stores the nickname, search key and visibility preference. Public profiles also expose the photo version. Existing accounts appear in search after signing in with the updated app. Only the owner and accepted friends can read the shared body ranks by default. Turning on Public profile in Settings makes those ranks visible to any signed-in user. Workout history, weights and repetitions stay in local storage.
+
+## Chat retention
+
+The chat keeps seven UTC calendar days, including today. For example, messages from December 1 expire at 00:00 UTC on December 8. The app removes expired messages from the chat at the cutoff and deletes the Firestore documents when a member opens the chat online or reaches the cutoff with the chat open. Publish the updated Firestore rules to enable deletion in the real project.
+
+To change the retention period, set the integer `retentionDays` (1 to 365) on the Firestore document `appConfig/chat`. Both the app and the rules read this value and default to seven days. Changing it applies to existing messages as well.

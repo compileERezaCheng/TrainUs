@@ -38,6 +38,10 @@ import com.compileerezacheng.trainus.R
 import com.compileerezacheng.trainus.ui.AppLanguagePicker
 import com.compileerezacheng.trainus.data.awaitResult
 import com.compileerezacheng.trainus.data.saveDisplayName
+import com.compileerezacheng.trainus.domain.isValidNick
+import com.compileerezacheng.trainus.ui.body.BodyFigure
+import com.compileerezacheng.trainus.ui.body.BodyFigurePicker
+import com.compileerezacheng.trainus.ui.body.saveBodyFigure
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
@@ -53,6 +57,7 @@ internal fun AuthScreen(onAuthenticated: (FirebaseUser, String?) -> Unit) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var nick by rememberSaveable { mutableStateOf("") }
+    var figure by rememberSaveable { mutableStateOf<BodyFigure?>(null) }
     var pending by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -69,6 +74,10 @@ internal fun AuthScreen(onAuthenticated: (FirebaseUser, String?) -> Unit) {
     val invalidEmail = stringResource(R.string.auth_invalid_email)
 
     fun authenticate() {
+        if (creatingAccount && !isValidNick(nick)) {
+            pending = false
+            return
+        }
         pending = true
         errorMessage = null
         scope.launch {
@@ -78,9 +87,12 @@ internal fun AuthScreen(onAuthenticated: (FirebaseUser, String?) -> Unit) {
                 } else {
                     auth.signInWithEmailAndPassword(email.trim(), password).awaitResult().user
                 } ?: error(authError)
-                val signupNick = nick.trim().takeIf { creatingAccount }
+                val signupNick = nick.takeIf { creatingAccount }
                 try {
-                    if (signupNick != null) account.saveDisplayName(signupNick)
+                    if (signupNick != null) {
+                        context.saveBodyFigure(account.uid, checkNotNull(figure))
+                        account.saveDisplayName(signupNick)
+                    }
                 } finally {
                     onAuthenticated(account, signupNick)
                 }
@@ -121,12 +133,15 @@ internal fun AuthScreen(onAuthenticated: (FirebaseUser, String?) -> Unit) {
         )
         Text(stringResource(R.string.auth_intro), style = MaterialTheme.typography.bodyLarge)
         if (creatingAccount) {
+            val invalidNick = nick.isNotEmpty() && !isValidNick(nick)
             OutlinedTextField(
                 value = nick,
                 onValueChange = { nick = it; errorMessage = null },
                 label = { Text(stringResource(R.string.nick)) },
                 modifier = Modifier.fillMaxWidth().testTag("auth-nick"),
                 enabled = !pending,
+                isError = invalidNick,
+                supportingText = if (invalidNick) ({ Text(stringResource(R.string.nick_format)) }) else null,
                 singleLine = true,
             )
         }
@@ -148,10 +163,13 @@ internal fun AuthScreen(onAuthenticated: (FirebaseUser, String?) -> Unit) {
             visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
         )
+        if (creatingAccount) {
+            BodyFigurePicker(R.string.body_figure_question, figure, enabled = !pending) { figure = it }
+        }
         errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
             enabled = !pending && email.isNotBlank() && password.length >= 6 &&
-                (!creatingAccount || nick.trim().length in 1..40),
+                (!creatingAccount || (isValidNick(nick) && figure != null)),
             modifier = Modifier.fillMaxWidth().testTag("auth-submit"),
             onClick = {
                 if (usesLocalFirebase && Build.VERSION.SDK_INT >= 37 &&

@@ -15,11 +15,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,13 +34,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.compileerezacheng.trainus.R
 import com.compileerezacheng.trainus.data.FirebaseSocialRepository
+import com.compileerezacheng.trainus.data.ProfileLoadState
 import com.compileerezacheng.trainus.domain.AccountProfile
+import com.compileerezacheng.trainus.domain.isValidNick
 import com.compileerezacheng.trainus.ui.AppLanguagePicker
+import com.compileerezacheng.trainus.ui.body.BodyFigure
+import com.compileerezacheng.trainus.ui.body.BodyFigurePicker
 import com.compileerezacheng.trainus.ui.components.BackButton
 import com.compileerezacheng.trainus.ui.components.ProfileAvatar
 import com.compileerezacheng.trainus.ui.firebaseError
@@ -49,13 +61,21 @@ internal fun ProfileScreen(
     profile: AccountProfile,
     repository: FirebaseSocialRepository,
     onEdit: () -> Unit = {},
+    onBack: (() -> Unit)? = null,
+    onSettings: () -> Unit = {},
 ) {
     val clipboard = LocalClipboardManager.current
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(stringResource(R.string.profile_title), style = MaterialTheme.typography.headlineSmall)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) BackButton(R.string.back, onBack)
+            Text(stringResource(R.string.profile_title), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+            IconButton(onClick = onSettings, modifier = Modifier.testTag("profile-settings")) {
+                Icon(painterResource(R.drawable.ic_settings), contentDescription = stringResource(R.string.profile_settings))
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             ProfileAvatar(profile.nick, profile.photoPath, profile.photoGeneration, repository, size = 76.dp)
             Text(profile.nick, style = MaterialTheme.typography.titleLarge)
@@ -66,8 +86,74 @@ internal fun ProfileScreen(
         OutlinedButton(onClick = { clipboard.setText(AnnotatedString(profile.uid)) }) {
             Text(stringResource(R.string.copy_uid))
         }
+    }
+}
+
+@Composable
+internal fun ProfileSettingsScreen(
+    uid: String,
+    social: FirebaseSocialRepository,
+    figure: BodyFigure,
+    onFigureChange: (BodyFigure) -> Unit,
+    blackTheme: Boolean,
+    onBlackThemeChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
+    val state by remember(uid, social) { social.observeDirectoryProfile(uid) }.collectAsState(ProfileLoadState.Loading)
+    val publicBody = (state as? ProfileLoadState.Ready)?.profile?.bodyPublic == true
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pending by remember(uid) { mutableStateOf(false) }
+    var error by remember(uid) { mutableStateOf<String?>(null) }
+    val publicLabel = stringResource(R.string.public_profile)
+
+    BackHandler { if (!pending) onBack() }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BackButton(R.string.back_to_profile, onBack, enabled = !pending)
+            Text(stringResource(R.string.profile_settings), style = MaterialTheme.typography.headlineSmall)
+        }
+        BodyFigurePicker(R.string.body_figure_setting, figure, onSelect = onFigureChange)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.black_theme), Modifier.weight(1f))
+            Switch(checked = blackTheme, onCheckedChange = onBlackThemeChange)
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(publicLabel)
+                Text(
+                    stringResource(if (publicBody) R.string.body_visibility_public else R.string.body_visibility_friends),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Switch(
+                checked = publicBody,
+                enabled = !pending && (state is ProfileLoadState.Ready || state == ProfileLoadState.Missing),
+                modifier = Modifier.testTag("public-profile").semantics { contentDescription = publicLabel },
+                onCheckedChange = { value ->
+                    pending = true
+                    error = null
+                    scope.launch {
+                        try {
+                            social.setBodyPublic(value)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            error = context.firebaseError(failure, R.string.profile_save_failed)
+                        } finally {
+                            pending = false
+                        }
+                    }
+                },
+            )
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         AppLanguagePicker()
-        OutlinedButton(onClick = { FirebaseAuth.getInstance().signOut() }) {
+        OutlinedButton(enabled = !pending, onClick = { FirebaseAuth.getInstance().signOut() }) {
             Text(stringResource(R.string.sign_out))
         }
     }
@@ -85,6 +171,8 @@ internal fun EditProfileScreen(
     var error by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val canSaveNick = nick == profile.nick || isValidNick(nick)
+    val invalidNick = nick.isNotEmpty() && !canSaveNick
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             photo = uri
@@ -114,17 +202,19 @@ internal fun EditProfileScreen(
             label = { Text(stringResource(R.string.nick)) },
             modifier = Modifier.fillMaxWidth(),
             enabled = !pending,
+            isError = invalidNick,
+            supportingText = if (invalidNick) ({ Text(stringResource(R.string.nick_format)) }) else null,
             singleLine = true,
         )
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
-            enabled = !pending && nick.trim().length in 1..40,
+            enabled = !pending && canSaveNick,
             onClick = {
                 pending = true
                 error = null
                 scope.launch {
                     try {
-                        repository.updateProfile(nick.trim(), photo)
+                        repository.updateProfile(nick, photo)
                         onBack()
                     } catch (cancelled: CancellationException) {
                         throw cancelled

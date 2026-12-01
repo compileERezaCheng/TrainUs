@@ -2,12 +2,15 @@ package com.compileerezacheng.trainus
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,6 +20,7 @@ import com.compileerezacheng.trainus.data.awaitResult
 import com.compileerezacheng.trainus.domain.AccountProfile
 import com.compileerezacheng.trainus.domain.User
 import com.compileerezacheng.trainus.ui.auth.AuthScreen
+import com.compileerezacheng.trainus.ui.body.BodyFigure
 import com.compileerezacheng.trainus.ui.body.BodyScreen
 import com.compileerezacheng.trainus.ui.groups.GroupsHomeScreen
 import com.compileerezacheng.trainus.ui.profile.ProfileScreen
@@ -62,8 +66,8 @@ class AppScreensThemeTest {
                     activity.setContent { TrainUsTheme(darkTheme = dark, dynamicColor = false) { AuthScreen { _, _ -> } } }
                 }
                 compose.waitForIdle()
-                compose.onNodeWithTag("auth-submit").assertIsDisplayed()
-                compose.onNodeWithTag("auth-email").assertIsDisplayed()
+                compose.onNodeWithTag("auth-submit").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("auth-email").performScrollTo().assertIsDisplayed()
 
                 scenario.onActivity { activity ->
                     activity.setContent {
@@ -75,6 +79,7 @@ class AppScreensThemeTest {
                 compose.waitForIdle()
                 compose.onNodeWithText("UID da conta").assertIsDisplayed()
                 compose.onNodeWithText("Copiar UID").assertIsDisplayed()
+                compose.onNodeWithTag("profile-settings").assertIsDisplayed()
 
                 scenario.onActivity { activity ->
                     activity.setContent {
@@ -93,16 +98,18 @@ class AppScreensThemeTest {
                 scenario.onActivity { activity ->
                     activity.setContent {
                         TrainUsTheme(darkTheme = dark, dynamicColor = false) {
-                            BodyScreen(User("theme-$dark", "Treinador"), workouts, context)
+                            BodyScreen(User("theme-$dark", "Treinador"), workouts, BodyFigure.MALE)
                         }
                     }
                 }
                 compose.waitForIdle()
-                compose.onNodeWithText("Progresso muscular").assertIsDisplayed()
-                compose.onNodeWithTag("body-CHEST").performScrollTo()
-                compose.onNodeWithTag("body-CHEST").assertIsDisplayed()
-                compose.onNodeWithTag("body-ABS").performScrollTo()
-                compose.onNodeWithTag("body-ABS").assertIsDisplayed()
+                compose.waitUntil(5_000) {
+                    compose.onAllNodes(hasTestTag("body-art-MALE-FRONT")).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("body-art-MALE-FRONT")
+                    .performTouchInput { click(Offset(width * .50f, height * .38f)) }
+                compose.onNodeWithText("Abdominais").assertIsDisplayed()
+                compose.onNodeWithText("Sem registo").assertIsDisplayed()
             }
         }
     }

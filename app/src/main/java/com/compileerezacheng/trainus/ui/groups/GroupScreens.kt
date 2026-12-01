@@ -1,6 +1,8 @@
 package com.compileerezacheng.trainus.ui.groups
 
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -57,17 +59,21 @@ import com.compileerezacheng.trainus.data.FirebaseSocialRepository
 import com.compileerezacheng.trainus.data.SocialListState
 import com.compileerezacheng.trainus.data.LocalWorkoutRepository
 import com.compileerezacheng.trainus.domain.AccountProfile
-import com.compileerezacheng.trainus.domain.GroupInviteLink
+import com.compileerezacheng.trainus.domain.GroupInviteCode
 import com.compileerezacheng.trainus.domain.GroupMember
 import com.compileerezacheng.trainus.domain.GroupMessage
 import com.compileerezacheng.trainus.domain.GroupSummary
+import com.compileerezacheng.trainus.domain.chatRetentionCutoff
+import com.compileerezacheng.trainus.domain.defaultChatRetentionDays
 import com.compileerezacheng.trainus.ui.components.ProfileAvatar
 import com.compileerezacheng.trainus.ui.currentAppLocale
 import com.compileerezacheng.trainus.ui.firebaseError
+import com.compileerezacheng.trainus.ui.profile.ProfileHeaderActions
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -82,6 +88,10 @@ internal fun GroupsHomeScreen(
     social: FirebaseSocialRepository,
     workouts: LocalWorkoutRepository,
     onOpenInvite: (String) -> Unit = {},
+    onOpenOwnProfile: () -> Unit = {},
+    incomingRequests: Int = 0,
+    onOpenNotifications: () -> Unit = {},
+    onProgressChanged: () -> Unit = {},
     onOpenGroup: (String) -> Unit,
 ) {
     var groupRetry by remember(profile.uid) { mutableStateOf(0) }
@@ -93,8 +103,8 @@ internal fun GroupsHomeScreen(
     var createDialog by remember { mutableStateOf(false) }
     var groupName by rememberSaveable { mutableStateOf("") }
     var inviteDialog by rememberSaveable { mutableStateOf(false) }
-    var pastedLink by rememberSaveable { mutableStateOf("") }
-    var invalidLink by rememberSaveable { mutableStateOf(false) }
+    var inviteCode by rememberSaveable { mutableStateOf("") }
+    var invalidCode by rememberSaveable { mutableStateOf(false) }
     var pending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
@@ -110,6 +120,10 @@ internal fun GroupsHomeScreen(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.app_name), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+            ProfileHeaderActions(profile, social, incomingRequests, onOpenNotifications, onOpenOwnProfile)
+        }
         Text(stringResource(R.string.groups_title), style = MaterialTheme.typography.headlineSmall)
         if (groupState.loading) {
             CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).testTag("groups-loading"))
@@ -138,6 +152,7 @@ internal fun GroupsHomeScreen(
                             scope.launch {
                                 try {
                                     val result = workouts.importLegacyWorkouts(profile.uid)
+                                    onProgressChanged()
                                     localTrainings = false
                                     info = if (result.targetUserId == profile.uid) {
                                         context.getString(R.string.import_complete, result.importedWorkoutCount)
@@ -184,33 +199,33 @@ internal fun GroupsHomeScreen(
         Button(enabled = !groupState.unavailable && !pending && groups.size < 3, onClick = { groupName = ""; error = null; createDialog = true }) {
             Text(stringResource(R.string.create_group))
         }
-        OutlinedButton(onClick = { pastedLink = ""; invalidLink = false; inviteDialog = true }) {
+        OutlinedButton(onClick = { inviteCode = ""; invalidCode = false; inviteDialog = true }) {
             Icon(painterResource(R.drawable.ic_link), contentDescription = null, modifier = Modifier.padding(end = 8.dp))
-            Text(stringResource(R.string.open_invite_link))
+            Text(stringResource(R.string.open_invite_code))
         }
     }
 
     if (inviteDialog) {
         AlertDialog(
             onDismissRequest = { inviteDialog = false },
-            title = { Text(stringResource(R.string.open_invite_link)) },
+            title = { Text(stringResource(R.string.open_invite_code)) },
             text = {
                 OutlinedTextField(
-                    value = pastedLink,
-                    onValueChange = { pastedLink = it; invalidLink = false },
-                    label = { Text(stringResource(R.string.invite_link_label)) },
+                    value = inviteCode,
+                    onValueChange = { inviteCode = it.uppercase(java.util.Locale.ROOT); invalidCode = false },
+                    label = { Text(stringResource(R.string.invite_code_label)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    isError = invalidLink,
-                    supportingText = if (invalidLink) { { Text(stringResource(R.string.invite_link_invalid)) } } else null,
+                    isError = invalidCode,
+                    supportingText = if (invalidCode) { { Text(stringResource(R.string.invite_code_invalid)) } } else null,
                 )
             },
             confirmButton = {
-                TextButton(enabled = pastedLink.isNotBlank(), onClick = {
-                    val token = GroupInviteLink.parse(pastedLink)
-                    if (token == null) invalidLink = true
+                TextButton(enabled = inviteCode.isNotBlank(), onClick = {
+                    val token = GroupInviteCode.parse(inviteCode)
+                    if (token == null) invalidCode = true
                     else { inviteDialog = false; onOpenInvite(token) }
-                }) { Text(stringResource(R.string.open_invite_link)) }
+                }) { Text(stringResource(R.string.open_invite_code)) }
             },
             dismissButton = { TextButton(onClick = { inviteDialog = false }) { Text(stringResource(R.string.cancel)) } },
         )
@@ -261,8 +276,12 @@ internal fun GroupChat(
     social: FirebaseSocialRepository,
     members: List<GroupMember>,
     modifier: Modifier = Modifier,
+    onOpenProfile: (String) -> Unit = {},
 ) {
-    val latest by remember(group.id, social) { social.observeMessages(group.id) }
+    val retentionDays by remember(social, uid) { social.observeChatRetentionDays() }
+        .collectAsState(defaultChatRetentionDays)
+    var cutoff by remember(retentionDays) { mutableStateOf(chatRetentionCutoff(retentionDays)) }
+    val latest by remember(group.id, social, cutoff) { social.observeMessages(group.id, cutoff) }
         .collectAsState(SocialListState(loading = true))
     val membersByUid = remember(members) { members.associateBy { it.uid } }
     var messages by remember(group.id) { mutableStateOf(emptyList<GroupMessage>()) }
@@ -272,18 +291,40 @@ internal fun GroupChat(
     var failed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var paging by remember { mutableStateOf(false) }
-    var noMoreMessages by remember { mutableStateOf(false) }
+    var noMoreMessages by remember(group.id, retentionDays) { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val zone = remember(group.timeZone) { runCatching { ZoneId.of(group.timeZone) }.getOrDefault(ZoneId.of("Europe/Lisbon")) }
     var today by remember(group.id, zone) { mutableStateOf(LocalDate.now(zone)) }
 
-    LaunchedEffect(latest.items) {
-        if (latest.items.isNotEmpty()) {
-            messages = (messages + latest.items).distinctBy { it.id }
-                .sortedWith(compareByDescending<GroupMessage> { it.createdAtMillis }.thenByDescending { it.id })
+    LaunchedEffect(retentionDays) {
+        while (true) {
+            val now = Instant.now()
+            cutoff = chatRetentionCutoff(retentionDays, now)
+            val midnight = now.atZone(ZoneOffset.UTC).toLocalDate().plusDays(1)
+                .atStartOfDay(ZoneOffset.UTC).toInstant()
+            delay(Duration.between(now, midnight).toMillis().coerceAtLeast(1))
         }
+    }
+    val chatOnline = !latest.loading && !latest.unavailable
+    LaunchedEffect(group.id, social, cutoff, chatOnline) {
+        if (!chatOnline) return@LaunchedEffect
+        while (true) {
+            try {
+                social.deleteExpiredMessages(group.id, cutoff)
+                break
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("GroupChat", "Could not delete expired messages", failure)
+                delay(15 * 60 * 1000L)
+            }
+        }
+    }
+    LaunchedEffect(latest.items, cutoff) {
+        messages = (messages + latest.items).filter { it.createdAtMillis >= cutoff }.distinctBy { it.id }
+            .sortedWith(compareByDescending<GroupMessage> { it.createdAtMillis }.thenByDescending { it.id })
     }
     LaunchedEffect(zone) {
         while (true) {
@@ -293,16 +334,17 @@ internal fun GroupChat(
             today = LocalDate.now(zone)
         }
     }
-    LaunchedEffect(listState, messages.size) {
+    val visibleMessages = messages.filter { it.createdAtMillis >= cutoff }
+    LaunchedEffect(listState, visibleMessages.size, cutoff) {
         snapshotFlow {
             val info = listState.layoutInfo
             info.visibleItemsInfo.maxOfOrNull { it.index } to info.totalItemsCount
         }.collect { (lastVisible, total) ->
-            val oldest = messages.lastOrNull()
+            val oldest = visibleMessages.lastOrNull()
             if (oldest != null && lastVisible != null && total > 0 && lastVisible >= total - 2 && !paging && !noMoreMessages) {
                 paging = true
                 try {
-                    val older = social.loadOlderMessages(group.id, oldest.id)
+                    val older = social.loadOlderMessages(group.id, oldest.id, cutoff)
                     if (older.isEmpty()) noMoreMessages = true
                     else messages = (messages + older).distinctBy { it.id }
                         .sortedWith(compareByDescending<GroupMessage> { it.createdAtMillis }.thenByDescending { it.id })
@@ -327,16 +369,17 @@ internal fun GroupChat(
             reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (messages.isEmpty() && !latest.unavailable) {
+            if (visibleMessages.isEmpty() && !latest.unavailable) {
                 item { Text(stringResource(R.string.empty_chat)) }
             }
-            groupMessagesByLocalDate(messages, zone)
+            groupMessagesByLocalDate(visibleMessages, zone)
                 .forEach { (date, dayMessages) ->
                     items(dayMessages, key = { it.id }) { message ->
                         val member = membersByUid[message.authorUid]
                         MessageRow(message, uid, zone) {
                             ProfileAvatar(
                                 message.authorNick, member?.photoPath, member?.photoGeneration, social, size = 24.dp,
+                                modifier = Modifier.clickable { onOpenProfile(message.authorUid) },
                             )
                         }
                     }
