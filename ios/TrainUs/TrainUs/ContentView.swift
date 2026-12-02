@@ -35,6 +35,7 @@ struct ContentView: View {
 
 private struct WorkoutHomeView: View {
     @EnvironmentObject private var store: WorkoutStore
+    @EnvironmentObject private var authentication: FirebaseAuthenticationStore
     @State private var showingSetEntry = false
     @State private var showingFinishConfirmation = false
 
@@ -109,6 +110,20 @@ private struct WorkoutHomeView: View {
                 .padding()
             }
             .navigationTitle("TrainUs")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        if authentication.isGuest {
+                            authentication.showSignIn()
+                        } else {
+                            authentication.signOut()
+                        }
+                    } label: {
+                        Image(systemName: authentication.isGuest ? "person.crop.circle" : "rectangle.portrait.and.arrow.right")
+                    }
+                    .accessibilityLabel(authentication.isGuest ? "Iniciar sessão" : "Terminar sessão")
+                }
+            }
             .sheet(isPresented: $showingSetEntry) {
                 SetEntryView { exercise, repetitions, weightKg in
                     store.recordSet(exercise: exercise, repetitions: repetitions, weightKg: weightKg)
