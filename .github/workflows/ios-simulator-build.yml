@@ -2,6 +2,10 @@ name: iOS Simulator Build
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'ios/TrainUs/**'
+      - '.github/workflows/ios-simulator-build.yml'
 
 permissions:
   contents: read
