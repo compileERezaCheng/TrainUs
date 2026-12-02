@@ -17,3 +17,5 @@ local.properties
 /APKs/
 *.apk
 *.aab
+
+/ios/TrainUs/TrainUs/GoogleService-Info.plist

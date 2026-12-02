@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Combine
 
@@ -10,9 +11,16 @@ final class WorkoutStore: ObservableObject {
 
     private let fileURL: URL
 
-    init() {
-        fileURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("trainus-workouts.json")
+    init(userID: String? = nil) {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        if let userID, !userID.isEmpty {
+            let digest = SHA256.hash(data: Data(userID.utf8))
+                .map { String(format: "%02x", Int($0)) }
+                .joined()
+            fileURL = documents.appendingPathComponent("trainus-workouts-\(digest).json")
+        } else {
+            fileURL = documents.appendingPathComponent("trainus-workouts.json")
+        }
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
         do {
             let data = try Data(contentsOf: fileURL)
