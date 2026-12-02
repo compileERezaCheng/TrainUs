@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           app="$RUNNER_TEMP/trainus-ios/Build/Products/Release-iphoneos/TrainUs.app"
-          /usr/bin/lipo -verify_arch arm64 "$app/TrainUs"
+          /usr/bin/lipo "$app/TrainUs" -verify_arch arm64
           if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist")" != iPhoneOS ]]; then
             echo 'Expected an iPhoneOS build.' >&2
             exit 1
