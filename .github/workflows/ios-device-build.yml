@@ -1,0 +1,59 @@
+name: iOS Device Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios-device-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build unsigned iPhone IPA
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Build for physical iOS devices
+        run: |
+          xcodebuild \
+            -project ios/TrainUs/TrainUs.xcodeproj \
+            -scheme TrainUs \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/trainus-ios" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package the iPhone app as an unsigned IPA
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/trainus-ios/Build/Products/Release-iphoneos/TrainUs.app"
+          /usr/bin/lipo -verify_arch arm64 "$app/TrainUs"
+          if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist")" != iPhoneOS ]]; then
+            echo 'Expected an iPhoneOS build.' >&2
+            exit 1
+          fi
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
+          staging="$(mktemp -d "$RUNNER_TEMP/trainus-package.XXXXXX")"
+          ipa="$RUNNER_TEMP/TrainUs-${version}-unsigned.ipa"
+          mkdir "$staging/Payload"
+          /usr/bin/ditto "$app" "$staging/Payload/TrainUs.app"
+          (cd "$staging" && /usr/bin/zip -qry "$ipa" Payload)
+          /usr/bin/unzip -tq "$ipa"
+          printf 'ipa=%s\n' "$ipa" >> "$GITHUB_OUTPUT"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: trainus-ios-unsigned
+          path: ${{ steps.package.outputs.ipa }}
+          if-no-files-found: error
