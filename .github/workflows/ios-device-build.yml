@@ -19,6 +19,34 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
+      - name: Add optional Firebase iOS configuration
+        env:
+          TRAINUS_IOS_FIREBASE_CONFIG: ${{ secrets.TRAINUS_IOS_FIREBASE_CONFIG }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import binascii
+          import os
+          import plistlib
+          from pathlib import Path
+
+          encoded = os.environ.get("TRAINUS_IOS_FIREBASE_CONFIG")
+          if not encoded:
+              print("Firebase configuration not set. Building for guest use.")
+              raise SystemExit(0)
+
+          try:
+              data = base64.b64decode(encoded, validate=True)
+              config = plistlib.loads(data)
+          except (binascii.Error, ValueError, plistlib.InvalidFileException):
+              raise SystemExit("Expected a Base64-encoded GoogleService-Info.plist.") from None
+
+          if not isinstance(config, dict) or config.get("BUNDLE_ID") != "com.compileerezacheng.trainus":
+              raise SystemExit("The Firebase plist must use bundle ID com.compileerezacheng.trainus.")
+
+          Path("ios/TrainUs/TrainUs/GoogleService-Info.plist").write_bytes(data)
+          PY
+
       - name: Build for physical iOS devices
         run: |
           xcodebuild \
