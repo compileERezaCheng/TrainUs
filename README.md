@@ -17,7 +17,7 @@ Android · Kotlin · Jetpack Compose | Web · Em desenvolvimento
 | **Treino** | Escolher exercícios ilustrados, registar cargas e repetições, e retomar um treino em curso. |
 | **Histórico** | Rever treinos concluídos e editar as séries por exercício. |
 | **Corpo** | Ver os ranks por músculo num mapa de frente e de costas. |
-| **Grupos** | Juntar-te a até três grupos, entrar com um código de cinco caracteres e conversar no chat. |
+| **Grupos** | Juntar-te a até três grupos, entrar com um código revogável de 24 caracteres e conversar no chat. |
 | **Amigos** | Procurar por nick ou UID, aceitar pedidos e comparar os ranks quando o perfil os disponibiliza. |
 
 <p align="center">
@@ -35,7 +35,8 @@ Os treinos são guardados no dispositivo. Por defeito, só os teus amigos podem 
 
 ## Versão web
 
-A versão web está em desenvolvimento para utilização em navegadores de telemóvel e computador.
+A versão web está em desenvolvimento para navegadores de telemóvel e computador.
+Para testar a versão local, corre `npm.cmd test` e `npm.cmd run build` dentro de `web/`, depois serve a pasta `web/dist/` por HTTP local.
 
 ## Desenvolver
 

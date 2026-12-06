@@ -1,0 +1,1030 @@
+import {
+  CATALOG, MUSCLES, RANKS, calculateRankings, formatWeight,
+  parseRepetitions, parseWeight, tryPersist, workoutStorageKey,
+} from "./model.mjs";
+import {
+  BODY_FIGURES, MAX_WORKOUT_SETS, accountStore, guestWorkoutsForAccount, mergeHistory, parseWorkspace, validNickname, workoutCanSync,
+} from "./account-store.mjs";
+import { loadBodyRegions, muscleName, renderBodyFigure } from "./body-map.mjs";
+import { socialRoute, socialUi } from "./social-ui.mjs";
+import { ICONS } from "./icons.mjs";
+import { authEmulatorUrl, firebaseConfig } from "./firebase-config.mjs";
+
+const view = document.getElementById("view");
+const status = document.getElementById("status");
+const shell = document.getElementById("app-shell");
+const syncLabel = document.getElementById("sync-label");
+const authView = document.getElementById("auth-view");
+const authTitle = document.getElementById("auth-title");
+const authForm = document.getElementById("auth-form");
+const authEmail = document.getElementById("auth-email");
+const authPassword = document.getElementById("auth-password");
+const authNickname = document.getElementById("auth-nick");
+const authBodyFigure = document.getElementById("auth-body-figure");
+const authRegisterFields = document.getElementById("auth-register-fields");
+const authMode = document.getElementById("auth-mode");
+const authRetry = document.getElementById("auth-retry");
+const authSubmit = document.getElementById("auth-submit");
+const authError = document.getElementById("auth-error");
+const authConfigNote = document.getElementById("auth-config-note");
+const firebaseConfigured = Boolean(firebaseConfig?.apiKey && firebaseConfig?.authDomain && firebaseConfig?.projectId && firebaseConfig?.appId);
+const emptyState = () => ({
+  version: 1, active: null, history: [], bodySide: "FRONT",
+  bodyFigure: "MALE", bodyFigurePending: false, selectedMuscle: "CHEST", selectedWorkoutId: null,
+});
+let storage = null;
+let storageIssue = false;
+let state = emptyState();
+let currentUid = null;
+let currentUser = null;
+let auth = null;
+let authSdk = null;
+let unsubscribeAuth = null;
+let firestore = null;
+let firestoreSdk = null;
+let cloudSync = null;
+let social = null;
+let guestWorkspace = null;
+let savedAccountWorkspace = false;
+let authReady = !firebaseConfigured;
+let authUnavailable = false;
+let authBusyAction = null;
+let registering = false;
+let bodyRegions = null;
+let bodyRegionsIssue = false;
+let noticeTimer;
+const ui = { pickerOpen: false, machineOnly: false, pickerPage: 0, rankGuideOpen: false, draft: { weight: "", repetitions: "" } };
+let historyEdit = null;
+const exercisesPerPage = 4;
+
+try {
+  storage = window.localStorage;
+} catch {
+  storage = null;
+  storageIssue = true;
+}
+
+function loadWorkspace(uid) {
+  state = emptyState();
+  storageIssue = !storage;
+  savedAccountWorkspace = false;
+  if (!storage || !uid) return;
+  try {
+    const raw = storage.getItem(workoutStorageKey(uid));
+    if (raw === null) return;
+    state = parseWorkspace(raw);
+    savedAccountWorkspace = true;
+  } catch {
+    storageIssue = true;
+  }
+}
+
+try {
+  const raw = storage?.getItem(workoutStorageKey(null));
+  if (raw) guestWorkspace = parseWorkspace(raw);
+} catch {
+  // Keep the legacy key intact if the browser data cannot be read.
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[char]);
+}
+
+function svgIcon(name, className = "icon") {
+  const item = ICONS[name];
+  if (!item) return "";
+  return '<svg class="' + escapeHtml(className) + '" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill-rule="' +
+    escapeHtml(item.fillRule) + '" d="' + escapeHtml(item.path) + '"></path></svg>';
+}
+
+function route() {
+  const value = location.hash.slice(1).toLowerCase();
+  const socialPage = socialRoute(location.hash)?.page;
+  return socialPage === "grupo" ? "grupos" : socialPage ||
+    (["treino", "historico", "corpo", "definicoes"].includes(value) ? value : "grupos");
+}
+
+function showNotice(message, kind = "error") {
+  clearTimeout(noticeTimer);
+  status.textContent = message;
+  status.dataset.kind = kind;
+  status.hidden = false;
+  if (kind === "success") noticeTimer = setTimeout(() => { status.hidden = true; }, 3200);
+}
+
+function persistWorkspace(nextState) {
+  if (!storage || storageIssue || !currentUid) return null;
+  const key = workoutStorageKey(currentUid);
+  try {
+    const raw = storage.getItem(key);
+    if (raw) {
+      const saved = parseWorkspace(raw);
+      nextState = {
+        ...nextState,
+        active: nextState.active === state.active ? saved.active : nextState.active,
+        history: mergeHistory(saved.history, nextState.history),
+      };
+    }
+    return tryPersist(storage, key, nextState) ? nextState : null;
+  } catch {
+    return null;
+  }
+}
+
+function save(nextState) {
+  if (!currentUid || auth?.currentUser?.uid !== currentUid) return false;
+  if (storageIssue || !storage) {
+    showNotice("Não foi possível ler os dados guardados. A gravação está bloqueada para proteger os dados existentes.");
+    return false;
+  }
+  const saved = persistWorkspace(nextState);
+  if (!saved) {
+    showNotice("Não foi possível guardar. Os dados anteriores foram preservados.");
+    return false;
+  }
+  state = saved;
+  status.hidden = true;
+  void uploadPending();
+  return true;
+}
+
+function focusById(id) {
+  if (!id) return;
+  const target = Array.from(document.querySelectorAll("[data-focus-id]"))
+    .find((element) => element.dataset.focusId === id);
+  target?.focus({ preventScroll: true });
+}
+
+function update(nextState, message, focusId) {
+  if (!save(nextState)) return false;
+  render();
+  focusById(focusId);
+  if (message) showNotice(message, "success");
+  return true;
+}
+
+function exerciseById(id) {
+  return CATALOG.find((exercise) => exercise.id === id) || CATALOG[0];
+}
+
+function dateLabel(value) {
+  if (!value) return "Data indisponível";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "Data indisponível";
+  return new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium" }).format(date);
+}
+
+function timeLabel(value) {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat("pt-PT", { hour: "2-digit", minute: "2-digit" }).format(date)
+    : "";
+}
+
+function pageHeading(title, description, actions = "") {
+  return '<header class="page-heading"><div class="page-heading-copy">' +
+    '<h1 id="page-title">' + escapeHtml(title) + '</h1>' +
+    (description ? '<p>' + escapeHtml(description) + '</p>' : '') + '</div>' + actions + '</header>';
+}
+
+function updateNavigation() {
+  const current = route();
+  document.body.dataset.view = current;
+  document.querySelectorAll("[data-route]").forEach((link) => {
+    const selected = link.dataset.route === current;
+    if (selected) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  document.querySelectorAll("[data-icon]").forEach((element) => {
+    element.innerHTML = svgIcon(element.dataset.icon, "");
+  });
+}
+
+function updateAuthControls() {
+  const busy = authBusyAction !== null;
+  const available = firebaseConfigured && authReady && !authUnavailable;
+  authView.hidden = Boolean(currentUser);
+  shell.hidden = !currentUser;
+  shell.inert = !currentUser;
+  authTitle.textContent = registering ? "Criar conta" : "Iniciar sessão";
+  authConfigNote.hidden = available;
+  authConfigNote.textContent = !firebaseConfigured ? "O início de sessão ainda não está configurado."
+    : authUnavailable ? "Não foi possível ligar ao TrainUs. Verifica a ligação e tenta novamente."
+    : "A carregar sessão…";
+  authRetry.hidden = !authUnavailable;
+  authForm.hidden = !available;
+  authRegisterFields.hidden = !registering;
+  authRegisterFields.disabled = !registering || busy;
+  authPassword.autocomplete = registering ? "new-password" : "current-password";
+  authEmail.disabled = busy;
+  authPassword.disabled = busy;
+  authMode.disabled = busy;
+  authMode.textContent = registering ? "Já tenho conta" : "Criar conta";
+  authSubmit.disabled = busy;
+  authSubmit.textContent = busy ? (registering ? "A criar conta…" : "A iniciar sessão…")
+    : (registering ? "Criar conta" : "Iniciar sessão");
+  updateSyncLabel();
+}
+
+function updateSyncLabel() {
+  const sync = cloudSync;
+  const label = storageIssue ? "Armazenamento local indisponível"
+    : !sync || sync.readError || sync.writeError || !sync.historyReady || !sync.figureReady
+    ? "Dados guardados neste navegador"
+    : sync.saving || state.history.some((workout) => !sync.workoutIds.has(workout.id) &&
+      !sync.invalidWorkoutIds.has(workout.id) && workoutCanSync(workout)) || state.bodyFigurePending
+      ? "A sincronizar…"
+      : sync.invalidWorkoutIds.size || state.history.some((workout) => !sync.workoutIds.has(workout.id))
+        ? "Parte do histórico não foi sincronizada."
+        : "Histórico sincronizado";
+  const settingsLabel = document.getElementById("settings-sync-label");
+  for (const element of [syncLabel, settingsLabel]) {
+    if (element && element.textContent !== label) element.textContent = label;
+  }
+  const retry = document.getElementById("settings-sync-retry");
+  if (retry) retry.hidden = !(sync?.readError || sync?.writeError);
+}
+
+function receiveCloudState(nextState, visibleRoutes = []) {
+  const focus = document.activeElement?.dataset.focusId;
+  state = persistWorkspace(nextState) ?? nextState;
+  if (visibleRoutes.includes(route()) && !(route() === "historico" && historyEdit)) {
+    render();
+    focusById(focus);
+  }
+  updateSyncLabel();
+}
+
+function stopSync() {
+  if (!cloudSync) return;
+  const previous = cloudSync;
+  cloudSync = null;
+  for (const stop of previous.stops) stop();
+}
+
+function connectSync() {
+  stopSync();
+  if (!currentUid || !firestore) return;
+  const sync = {
+    uid: currentUid, store: accountStore(firestore, firestoreSdk, currentUid), stops: [],
+    workoutIds: new Set(), invalidWorkoutIds: new Set(), historyReady: false, figureReady: false, receivedFigure: false,
+    initializeFigure: savedAccountWorkspace, readError: false, writeError: false, saving: false,
+  };
+  cloudSync = sync;
+  function failed() {
+    if (sync !== cloudSync) return;
+    sync.readError = true;
+    updateSyncLabel();
+  }
+  sync.stops.push(sync.store.watchHistory((history, online, invalidIds) => {
+    if (sync !== cloudSync) return;
+    sync.historyReady = online;
+    if (history) {
+      sync.workoutIds = new Set(history.map((workout) => workout.id));
+      sync.invalidWorkoutIds = new Set(invalidIds);
+      const merged = mergeHistory(state.history, history);
+      if (JSON.stringify(merged) !== JSON.stringify(state.history)) {
+        receiveCloudState({ ...state, history: merged }, ["historico", "corpo", "definicoes"]);
+      }
+    }
+    void uploadPending();
+  }, failed));
+  sync.stops.push(sync.store.watchBodyFigure((figure, online) => {
+    if (sync !== cloudSync) return;
+    sync.figureReady = online;
+    if (online && BODY_FIGURES.includes(figure)) {
+      sync.receivedFigure = true;
+      if (!state.bodyFigurePending && state.bodyFigure !== figure) {
+        receiveCloudState({ ...state, bodyFigure: figure }, ["corpo", "definicoes"]);
+      }
+    }
+    void uploadPending();
+  }, failed));
+}
+
+async function uploadPending() {
+  const sync = cloudSync;
+  if (!sync || sync.saving || sync.readError || sync.writeError || auth?.currentUser?.uid !== sync.uid) {
+    updateSyncLabel();
+    return;
+  }
+  const history = sync.historyReady
+    ? state.history.filter((workout) => !sync.workoutIds.has(workout.id) &&
+      !sync.invalidWorkoutIds.has(workout.id) && workoutCanSync(workout)).slice(0, 100) : [];
+  const figure = state.bodyFigure;
+  const saveFigure = sync.figureReady &&
+    (state.bodyFigurePending || (sync.initializeFigure && !sync.receivedFigure));
+  const initializeFigure = !state.bodyFigurePending;
+  const nickname = sync.historyReady ? state.pendingProfileNick : null;
+  if (!history.length && !saveFigure && !nickname) {
+    updateSyncLabel();
+    return;
+  }
+
+  sync.saving = true;
+  updateSyncLabel();
+  const [workoutsResult, figureResult, profileResult] = await Promise.allSettled([
+    history.length ? sync.store.saveMissingWorkouts(history) : null,
+    saveFigure ? sync.store.saveBodyFigure(figure, initializeFigure) : null,
+    nickname ? Promise.all([
+      sync.store.ensureProfile(nickname),
+      authSdk.updateProfile(currentUser, { displayName: nickname }),
+    ]) : null,
+  ]);
+  if (sync !== cloudSync) return;
+
+  let nextState = state;
+  if (workoutsResult.value) {
+    for (const workout of workoutsResult.value) sync.workoutIds.add(workout.id);
+    const merged = mergeHistory(nextState.history, workoutsResult.value);
+    if (JSON.stringify(merged) !== JSON.stringify(nextState.history)) nextState = { ...nextState, history: merged };
+  }
+  if (saveFigure && figureResult.status === "fulfilled") {
+    sync.receivedFigure = true;
+    if (!initializeFigure && nextState.bodyFigure === figure) nextState = { ...nextState, bodyFigurePending: false };
+  }
+  if (nickname && profileResult.status === "fulfilled") {
+    nextState = { ...nextState, pendingProfileNick: null };
+  }
+  sync.saving = false;
+  sync.writeError = [workoutsResult, figureResult, profileResult].some((result) => result.status === "rejected");
+  if (nextState !== state) receiveCloudState(nextState, ["historico", "corpo", "definicoes"]);
+  if (sync.writeError) updateSyncLabel();
+  else void uploadPending();
+}
+
+function showAuthError(message) {
+  authError.textContent = message;
+  authError.hidden = !message;
+}
+
+function authFailureMessage(error) {
+  if (error?.code === "auth/invalid-email") return "Introduz um endereço de e-mail válido.";
+  if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/user-disabled"].includes(error?.code)) {
+    return "Verifica o e-mail e a palavra-passe e tenta novamente.";
+  }
+  if (error?.code === "auth/network-request-failed") return "Não foi possível ligar. Verifica a tua ligação e tenta novamente.";
+  if (error?.code === "auth/too-many-requests") return "Demasiadas tentativas. Espera alguns minutos e tenta novamente.";
+  if (error?.code === "auth/email-already-in-use") return "Já existe uma conta com este e-mail. Inicia sessão.";
+  if (error?.code === "auth/weak-password") return "Escolhe uma palavra-passe com pelo menos seis caracteres.";
+  return "Não foi possível autenticar a conta.";
+}
+
+function handleAuthStateChange(user, signup = null) {
+  if (user && authBusyAction === "sign-up" && !signup) return;
+  const previousUid = currentUid;
+  const nextUid = user?.uid || null;
+  currentUser = user;
+  if (previousUid !== nextUid) {
+    stopSync();
+    social?.dispose();
+    social = null;
+    currentUid = nextUid;
+    loadWorkspace(nextUid);
+    historyEdit = null;
+    if (signup) {
+      state = { ...state, bodyFigure: signup.figure, bodyFigurePending: true, pendingProfileNick: signup.nick };
+      if (!storageIssue && storage) tryPersist(storage, workoutStorageKey(nextUid), state);
+    }
+    ui.pickerOpen = false;
+    ui.rankGuideOpen = false;
+    ui.draft = { weight: "", repetitions: "" };
+    status.hidden = true;
+    if (!nextUid) location.hash = "#grupos";
+    if (nextUid) connectSync();
+  }
+  authReady = true;
+  authUnavailable = false;
+  authBusyAction = null;
+  authForm.reset();
+  registering = false;
+  showAuthError("");
+  render();
+  if (!nextUid && previousUid) authEmail.focus();
+  if (nextUid && storageIssue) showNotice("Os dados locais não puderam ser lidos. O histórico da conta será carregado quando a ligação estiver disponível.");
+}
+
+function authenticationUnavailable() {
+  handleAuthStateChange(null);
+  authReady = true;
+  authUnavailable = true;
+  render();
+}
+
+async function initializeAuthentication() {
+  if (!firebaseConfigured) return;
+  unsubscribeAuth?.();
+  authReady = false;
+  authUnavailable = false;
+  updateAuthControls();
+  try {
+    const [appSdk, authModules, storeModules] = await Promise.all([
+      import("https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js"),
+      import("https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js"),
+      import("https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js"),
+    ]);
+    const app = appSdk.getApps().length ? appSdk.getApp() : appSdk.initializeApp(firebaseConfig);
+    authSdk = authModules;
+    firestoreSdk = storeModules;
+    if (!auth) {
+      auth = authSdk.getAuth(app);
+      if (authEmulatorUrl) authSdk.connectAuthEmulator(auth, authEmulatorUrl, { disableWarnings: true });
+    }
+    if (!firestore) {
+      firestore = firestoreSdk.getFirestore(app);
+      if (authEmulatorUrl) firestoreSdk.connectFirestoreEmulator(firestore, new URL(authEmulatorUrl).hostname, 8080);
+    }
+    await authSdk.setPersistence(auth, authSdk.browserLocalPersistence);
+    unsubscribeAuth = authSdk.onAuthStateChanged(auth, handleAuthStateChange, authenticationUnavailable);
+  } catch {
+    authenticationUnavailable();
+  }
+}
+
+function renderEmptyWorkout() {
+  return '<section class="page" aria-labelledby="page-title">' +
+    pageHeading("Treino", "Regista cada série e acompanha o teu progresso.") +
+    '<div class="empty-workout"><section class="empty-workout-card">' +
+    '<div class="empty-workout-copy"><h2>Pronto para treinar?</h2>' +
+    '<button class="primary button-content" type="button" data-action="start-workout">' +
+    svgIcon("workout") + '<span>Iniciar treino</span></button></div>' +
+    '<img class="empty-workout-image" src="./assets/exercise_bench_press.jpg" alt="Ilustração de supino"></section></div></section>';
+}
+
+function renderSetForm() {
+  const weightValid = parseWeight(ui.draft.weight) !== null;
+  const repsValid = parseRepetitions(ui.draft.repetitions) !== null;
+  return '<form id="set-form" class="training-form" novalidate>' +
+    '<div class="field-pair">' +
+    '<label for="set-weight">Carga (kg)<input id="set-weight" name="weight" type="text" inputmode="decimal" autocomplete="off" value="' +
+    escapeHtml(ui.draft.weight) + '"></label>' +
+    '<label for="set-repetitions">Repetições<input id="set-repetitions" name="repetitions" type="text" inputmode="numeric" autocomplete="off" value="' +
+    escapeHtml(ui.draft.repetitions) + '"></label></div>' +
+    '<button class="primary button-content" type="submit" data-focus-id="add-set" ' +
+    (weightValid && repsValid ? "" : "disabled") + '>' + svgIcon("workout") + '<span>Adicionar série</span></button></form>';
+}
+
+function renderSets(active) {
+  if (!active.sets.length) return '<p class="empty-sets">Ainda não há séries. Regista a primeira acima.</p>';
+  return '<ol class="sets-list" tabindex="0" aria-label="Séries registadas">' + active.sets.map((set, index) => {
+    const exercise = exerciseById(set.exerciseId);
+    return '<li class="set-row"><span class="set-row-copy"><strong>Série ' + (index + 1) + '</strong>' +
+      '<small>' + escapeHtml(exercise.name) + ' · ' + escapeHtml(formatWeight(set.weightKg)) + ' kg × ' +
+      escapeHtml(set.repetitions) + ' repetições</small></span><button class="icon-button" type="button" data-action="remove-set" data-set-id="' +
+      escapeHtml(set.id) + '" aria-label="Remover série ' + (index + 1) + '">×</button></li>';
+  }).join("") + '</ol>';
+}
+
+function renderTraining() {
+  if (!state.active) return renderEmptyWorkout();
+  const active = state.active;
+  const exercise = exerciseById(active.exerciseId);
+  const canFinish = active.sets.length > 0;
+  return '<section class="page" aria-labelledby="page-title">' +
+    '<header class="active-topline"><div class="active-topline-copy">' +
+    '<h1 id="page-title">Treino</h1><p>Iniciado às ' + escapeHtml(timeLabel(active.startedAt)) +
+    ' · ' + active.sets.length + (active.sets.length === 1 ? ' série registada' : ' séries registadas') + '</p></div>' +
+    '<button class="danger" type="button" data-action="finish-workout" ' + (canFinish ? "" : "disabled") +
+    '>Concluir treino</button></header>' +
+    '<div class="active-layout"><section class="panel exercise-panel" aria-label="Exercício e registo de séries">' +
+    '<img class="exercise-image" src="./assets/' + escapeHtml(exercise.image) + '" alt="Ilustração de ' + escapeHtml(exercise.name) + '">' +
+    '<button class="exercise-select" type="button" data-action="open-picker" data-focus-id="exercise-picker-trigger" aria-haspopup="dialog">' +
+    '<img src="./assets/' + escapeHtml(exercise.image) + '" alt=""><span class="exercise-select-copy"><strong>' + escapeHtml(exercise.name) +
+    '</strong><small>Principal: ' + escapeHtml(muscleName(exercise.primary)) +
+    (exercise.machine ? ' · Máquina' : '') + '</small></span><span class="chevron" aria-hidden="true">⌄</span></button>' +
+    renderSetForm() + '</section><section class="panel sets-panel" aria-labelledby="sets-heading"><div class="panel-heading">' +
+    '<h2 id="sets-heading">Séries registadas</h2>' +
+    '<span class="tag">' + active.sets.length + '</span></div>' + renderSets(active) + '</section></div></section>';
+}
+
+function renderPickerDialog() {
+  if (!ui.pickerOpen) return "";
+  const options = CATALOG.filter((exercise) => !ui.machineOnly || exercise.machine);
+  const pageCount = Math.ceil(options.length / exercisesPerPage);
+  const first = ui.pickerPage * exercisesPerPage;
+  return '<dialog id="exercise-picker" class="exercise-dialog" aria-labelledby="picker-title"><div class="dialog-shell">' +
+    '<header class="dialog-header"><button class="icon-button dialog-close" type="button" data-action="close-picker" aria-label="Voltar ao treino">←</button>' +
+    '<h2 id="picker-title">Escolher exercício</h2><span></span></header>' +
+    '<div class="dialog-filters" role="group" aria-label="Filtrar exercícios">' +
+    '<button class="chip" type="button" data-action="picker-filter" data-filter="all" data-focus-id="filter-all" aria-pressed="' + (!ui.machineOnly) + '" autofocus>Todos</button>' +
+    '<button class="chip" type="button" data-action="picker-filter" data-filter="machines" data-focus-id="filter-machines" aria-pressed="' + ui.machineOnly + '">Máquinas</button></div>' +
+    '<div class="exercise-options">' + options.slice(first, first + exercisesPerPage).map((exercise) =>
+      '<button class="exercise-option" type="button" data-action="select-exercise" data-exercise-id="' + escapeHtml(exercise.id) + '">' +
+      '<img src="./assets/' + escapeHtml(exercise.image) + '" alt="" loading="lazy">' +
+      '<strong>' + escapeHtml(exercise.name) + '</strong>' +
+      '<small>Principal: ' + escapeHtml(muscleName(exercise.primary)) +
+      (exercise.secondary.length ? ' · Também: ' + escapeHtml(exercise.secondary.map(muscleName).join(", ")) : '') + '</small>' +
+      '</button>'
+    ).join("") + '</div>' +
+    '<nav class="picker-pages" aria-label="Páginas de exercícios">' +
+    '<button class="secondary" type="button" data-action="picker-page" data-step="-1" data-focus-id="picker-prev" ' +
+    (ui.pickerPage === 0 ? 'disabled' : '') + '>Anterior</button>' +
+    '<span aria-live="polite">' + (ui.pickerPage + 1) + ' / ' + pageCount + '</span>' +
+    '<button class="secondary" type="button" data-action="picker-page" data-step="1" data-focus-id="picker-next" ' +
+    (ui.pickerPage + 1 === pageCount ? 'disabled' : '') + '>Seguinte</button></nav></div></dialog>';
+}
+
+function groupWorkoutSets(workout) {
+  const groups = new Map();
+  workout.sets.forEach((set) => {
+    if (!groups.has(set.exerciseId)) groups.set(set.exerciseId, []);
+    groups.get(set.exerciseId).push(set);
+  });
+  return groups;
+}
+
+function renderHistoryDetail(workout, number) {
+  const groups = groupWorkoutSets(workout);
+  const edit = historyEdit?.workout.id === workout.id ? historyEdit : null;
+  return '<section class="panel history-detail" aria-labelledby="history-detail-heading">' +
+    '<header class="history-detail-header"><button class="icon-button" type="button" data-action="history-back" data-focus-id="history-back" aria-label="Voltar ao histórico">←</button>' +
+    '<h2 class="history-detail-title" id="history-detail-heading" tabindex="-1">Treino ' + number + '</h2>' +
+    (edit ? '' : '<button class="secondary" type="button" data-action="edit-history" data-focus-id="edit-history">Editar</button>') + '</header>' +
+    '<p class="history-detail-date">' + escapeHtml(dateLabel(workout.completedAt)) + '</p>' +
+    (edit ? renderHistoryEditor(edit) :
+    '<div class="history-series" tabindex="0" aria-label="Séries do treino">' +
+    Array.from(groups.entries()).map(([exerciseId, sets]) => {
+      const exercise = exerciseById(exerciseId);
+      return '<section class="history-exercise"><div class="history-exercise-heading"><strong>' + escapeHtml(exercise.name) +
+        '</strong><small>' + sets.length + (sets.length === 1 ? ' série' : ' séries') + '</small></div>' +
+        sets.map((set, index) => '<p class="history-set">Série ' + (index + 1) + ' · ' + escapeHtml(formatWeight(set.weightKg)) +
+          ' kg × ' + escapeHtml(set.repetitions) + ' repetições</p>').join("") + '</section>';
+    }).join("") + '</div>') + '</section>';
+}
+
+function renderHistoryEditor(edit) {
+  const disabled = edit.saving ? " disabled" : "";
+  const rows = edit.sets.map((set, index) =>
+    '<fieldset class="history-edit-set"' + disabled + '><legend>Série ' + (index + 1) + '</legend>' +
+    '<label>Exercício<select data-edit-index="' + index + '" name="exerciseId">' + CATALOG.map((exercise) =>
+      '<option value="' + escapeHtml(exercise.id) + '"' + (exercise.id === set.exerciseId ? ' selected' : '') + '>' +
+      escapeHtml(exercise.name) + '</option>').join("") + '</select></label>' +
+    '<div class="field-pair"><label>Carga (kg)<input data-edit-index="' + index + '" name="weight" inputmode="decimal" value="' +
+    escapeHtml(set.weight) + '"></label><label>Repetições<input data-edit-index="' + index + '" name="repetitions" inputmode="numeric" value="' +
+    escapeHtml(set.repetitions) + '"></label></div>' +
+    '<button class="secondary" type="button" data-action="remove-history-set" data-edit-index="' + index + '"' +
+    (edit.sets.length === 1 ? ' disabled' : '') + '>Remover série</button></fieldset>').join("");
+  return '<form id="history-edit-form" class="history-editor" novalidate><div class="history-series history-edit-sets">' +
+    rows + '<button class="secondary" type="button" data-action="add-history-set"' + disabled + '>Adicionar série</button></div>' +
+    '<div class="history-edit-actions"><button class="secondary" type="button" data-action="cancel-history-edit"' + disabled + '>Cancelar</button>' +
+    '<button class="primary" type="submit"' + disabled + '>' + (edit.saving ? 'A guardar…' : 'Guardar') + '</button></div></form>';
+}
+
+async function submitHistoryEdit() {
+  const edit = historyEdit;
+  const sync = cloudSync;
+  if (!edit || edit.saving) return;
+  const sets = edit.sets.map(({ id, exerciseId, weight, repetitions }) => ({
+    id, exerciseId, weightKg: parseWeight(weight), repetitions: parseRepetitions(repetitions),
+  }));
+  const invalid = sets.findIndex((set) => set.weightKg === null || set.repetitions === null);
+  if (invalid !== -1) {
+    showNotice("Confirma a carga e as repetições da série " + (invalid + 1) + ".");
+    const field = sets[invalid].weightKg === null ? "weight" : "repetitions";
+    view.querySelector('input[data-edit-index="' + invalid + '"][name="' + field + '"]')?.focus();
+    return;
+  }
+  if (!sync?.historyReady || !sync.workoutIds.has(edit.workout.id)) {
+    showNotice("Liga-te à internet e aguarda pela sincronização do treino antes de guardar.");
+    return;
+  }
+  edit.saving = true;
+  render();
+  try {
+    const saved = await sync.store.updateWorkoutSets(edit.workout, sets);
+    if (currentUid !== sync.uid) return;
+    if (historyEdit === edit) historyEdit = null;
+    if (saved) {
+      if (state.history.includes(edit.workout)) {
+        const workout = { ...edit.workout, sets };
+        receiveCloudState({ ...state, history: mergeHistory(state.history, [workout]) }, ["corpo"]);
+      }
+      if (route() === "historico") {
+        render();
+        focusById("edit-history");
+      }
+      showNotice("Treino atualizado.", "success");
+    } else {
+      render();
+      showNotice("Este treino mudou noutro dispositivo. Abre a edição novamente para veres os dados atuais.");
+    }
+  } catch {
+    if (historyEdit !== edit) return;
+    edit.saving = false;
+    render();
+    showNotice("Não foi possível guardar a edição. Tenta novamente.");
+  }
+}
+
+function renderHistory() {
+  const workouts = state.history;
+  const selectedIndex = workouts.findIndex((workout) => workout.id === state.selectedWorkoutId);
+  const selected = selectedIndex < 0 ? null : workouts[selectedIndex];
+  const list = workouts.length
+    ? workouts.map((workout, index) => '<button class="history-item" type="button" data-action="open-history" data-workout-id="' +
+      escapeHtml(workout.id) + '" aria-current="' + (selected && selected.id === workout.id) + '" aria-expanded="' +
+      (selected && selected.id === workout.id) + '"><span class="history-item-copy"><strong>Treino ' +
+      (workouts.length - index) + '</strong><small>' + escapeHtml(dateLabel(workout.completedAt)) +
+      '</small></span><span class="history-item-count">' + workout.sets.length +
+      (workout.sets.length === 1 ? ' série' : ' séries') + '</span></button>').join("")
+    : '<p class="history-empty">Os treinos concluídos aparecem aqui.</p>';
+  const detail = selected
+    ? renderHistoryDetail(selected, workouts.length - selectedIndex)
+    : '<section class="panel history-detail"><div class="history-detail-placeholder">Seleciona um treino para ver as séries registadas.</div></section>';
+  return '<section class="page" aria-labelledby="page-title">' +
+    pageHeading("Histórico", "Reve os treinos concluídos e as séries de cada exercício.") +
+    '<div class="history-layout ' + (selected ? "has-selection" : "") + '"><section class="panel history-list" aria-label="Treinos concluídos">' +
+    '<div class="panel-heading history-list-heading" data-focus-id="history-list-heading"><div><h2>Treinos</h2><p>' + workouts.length + (workouts.length === 1 ? ' treino' : ' treinos') + '</p></div></div>' +
+    '<div class="history-entries">' + list + '</div></section>' + detail + '</div></section>';
+}
+
+function rankBadge(rank) {
+  return '<span class="rank-badge" data-rank="' + escapeHtml(rank.id) + '">' + svgIcon(rank.icon) +
+    '<span>' + escapeHtml(rank.name) + '</span></span>';
+}
+
+function renderRankGuide() {
+  if (!ui.rankGuideOpen) return "";
+  return '<dialog id="rank-guide" class="guide-dialog" aria-labelledby="rank-guide-title"><h2 id="rank-guide-title">Guia de ranks</h2>' +
+    '<p class="muted">Os pontos usam a carga máxima e as repetições das séries concluídas.</p><ul class="guide-ranks">' +
+    RANKS.map((rank) => {
+      const range = rank.id === "NONE" ? "Sem treino concluído"
+        : rank.next === null ? rank.minimum + "+ pontos"
+        : rank.minimum + "–" + (rank.next - 1) + " pontos";
+      return '<li class="guide-rank"><span class="guide-rank-label">' + rankBadge(rank) +
+        '</span><span class="guide-rank-range">' + range + '</span></li>';
+    }).join("") + '</ul><button class="primary" type="button" data-action="close-rank-guide">Fechar</button></dialog>';
+}
+
+function renderBody() {
+  const rankings = calculateRankings(state.history);
+  const selected = MUSCLES.find((muscle) => muscle.id === state.selectedMuscle) || MUSCLES[0];
+  const progress = rankings[selected.id];
+  const nextRank = progress.rank.next === null ? null : RANKS.find((rank) => rank.minimum === progress.rank.next);
+  const bodyProgress = progress.series === 0
+    ? "Conclui um treino para começar a ganhar pontos."
+    : nextRank ? "Faltam " + (nextRank.minimum - progress.points) + " pontos para " + nextRank.name + "."
+    : "Rank máximo atingido.";
+  const stats = progress.series
+    ? '<div class="body-stats"><div class="body-stat"><small>Pontos</small><strong>' + progress.points +
+      '</strong></div><div class="body-stat"><small>Peso máximo</small><strong>' +
+      escapeHtml(progress.maxWeightKg === null ? "—" : formatWeight(progress.maxWeightKg) + " kg") +
+      '</strong></div><div class="body-stat"><small>Séries</small><strong>' + progress.series +
+      '</strong></div><div class="body-stat"><small>Repetições</small><strong>' + progress.repetitions + '</strong></div></div>'
+    : '';
+  const figure = renderBodyFigure({
+    figure: state.bodyFigure, side: state.bodySide, regions: bodyRegions, selectedMuscle: state.selectedMuscle,
+    rankId: (group) => rankings[group]?.rank.id, escape: escapeHtml,
+    label: state.bodyFigure === "MALE" ? "Figura anatómica masculina" : "Figura anatómica feminina",
+  });
+  return '<section class="page" aria-labelledby="page-title">' +
+    pageHeading("Corpo", "") +
+    '<div class="body-layout"><section class="body-map-panel" aria-label="Mapa muscular">' +
+    figure +
+    (bodyRegionsIssue ? '<p class="field-error">Não foi possível carregar as regiões musculares.</p>' : '') +
+    '</section>' +
+    '<section class="body-detail"><div class="panel"><div><span class="eyebrow">Músculo selecionado</span><h2>' +
+    escapeHtml(selected.name) + '</h2></div><div class="body-rank-line">' + rankBadge(progress.rank) + '</div>' +
+    stats + '<p class="body-progress">' + escapeHtml(bodyProgress) + '</p></div></section>' +
+    '<div class="body-controls"><div class="segmented" role="group" aria-label="Vista do corpo">' +
+    '<button type="button" data-action="body-side" data-value="FRONT" data-focus-id="side-FRONT" aria-pressed="' +
+    (state.bodySide === "FRONT") + '">Frente</button><button type="button" data-action="body-side" data-value="BACK" data-focus-id="side-BACK" aria-pressed="' +
+    (state.bodySide === "BACK") + '">Costas</button></div>' +
+    '<button class="rank-guide-button" type="button" data-action="open-rank-guide">' + svgIcon("ranks") + '<span>Guia de ranks</span></button></div></div>' +
+    renderRankGuide() + '</section>';
+}
+
+function renderSettings() {
+  const guest = guestWorkoutsForAccount(guestWorkspace, state);
+  const importSummary = [
+    guest.history.length === 1 ? "1 treino concluído" : guest.history.length + " treinos concluídos",
+    guest.active ? "1 treino em curso" : "",
+  ].filter(Boolean).join(" · ");
+  return '<section class="page" aria-labelledby="page-title">' + pageHeading("Definições", "") +
+    '<div class="settings-layout"><section class="panel settings-panel" aria-label="Definições da conta">' +
+    '<div class="setting-row"><div><h2>Conta</h2><p class="account-email">' + escapeHtml(currentUser.email) + '</p></div>' +
+    '<button class="secondary" type="button" data-auth-action="sign-out" ' +
+    (authBusyAction === "sign-out" ? 'disabled>A terminar…' : '>Terminar sessão') + '</button></div>' +
+    '<div class="setting-row"><h2 id="figure-label">Figura do corpo</h2>' +
+    '<div class="segmented" role="group" aria-labelledby="figure-label">' +
+    '<button type="button" data-action="body-figure" data-value="MALE" data-focus-id="figure-MALE" aria-pressed="' +
+    (state.bodyFigure === "MALE") + '">Masculina</button>' +
+    '<button type="button" data-action="body-figure" data-value="FEMALE" data-focus-id="figure-FEMALE" aria-pressed="' +
+    (state.bodyFigure === "FEMALE") + '">Feminina</button></div></div>' +
+    '<div class="setting-row"><div><h2>Histórico</h2><p id="settings-sync-label" role="status"></p></div>' +
+    '<button id="settings-sync-retry" class="secondary" type="button" data-action="retry-sync" hidden>Tentar novamente</button></div>' +
+    (guest.history.length || guest.active
+      ? '<div class="setting-row"><div><h2>Dados de convidado</h2><p>' + escapeHtml(importSummary) + '</p></div>' +
+        '<button class="secondary" type="button" data-action="import-guest">Importar para esta conta</button></div>'
+      : '') + '</section></div></section>';
+}
+
+function attachPickerDialog() {
+  const dialog = document.getElementById("exercise-picker");
+  if (!dialog || dialog.open) return;
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    ui.pickerOpen = false;
+    render();
+    focusById("exercise-picker-trigger");
+  });
+  dialog.addEventListener("click", (event) => {
+    if (event.target !== dialog) return;
+    ui.pickerOpen = false;
+    render();
+    focusById("exercise-picker-trigger");
+  });
+  dialog.showModal();
+  focusById(ui.machineOnly ? "filter-machines" : "filter-all");
+}
+
+function attachRankDialog() {
+  const dialog = document.getElementById("rank-guide");
+  if (!dialog || dialog.open) return;
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    ui.rankGuideOpen = false;
+    render();
+  });
+  dialog.showModal();
+  dialog.querySelector("[data-action=close-rank-guide]")?.focus();
+}
+
+function render() {
+  updateAuthControls();
+  if (!currentUser) {
+    view.replaceChildren();
+    return;
+  }
+  updateNavigation();
+  const current = route();
+  const socialPage = socialRoute(location.hash) ||
+    (current === "grupos" ? { page: "grupos" } : null);
+  if (socialPage) {
+    social ??= socialUi(view, { db: firestore, sdk: firestoreSdk, user: currentUser, escape: escapeHtml, notice: showNotice });
+    social.show(location.hash, socialPage);
+    return;
+  }
+  social?.pause();
+  view.innerHTML = current === "treino" ? renderTraining()
+    : current === "historico" ? renderHistory()
+    : current === "corpo" ? renderBody()
+    : renderSettings();
+  view.insertAdjacentHTML("beforeend", renderPickerDialog());
+  attachPickerDialog();
+  attachRankDialog();
+  updateSyncLabel();
+}
+
+function makeId() {
+  return crypto.randomUUID ? crypto.randomUUID() :
+    Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+}
+
+function selectMuscle(id) {
+  if (!MUSCLES.some((muscle) => muscle.id === id)) return;
+  update({ ...state, selectedMuscle: id }, null, "muscle-" + id);
+}
+
+view.addEventListener("input", (event) => {
+  const input = event.target;
+  if (historyEdit && input.closest("#history-edit-form") && input.dataset.editIndex !== undefined) {
+    historyEdit.sets[Number(input.dataset.editIndex)][input.name] = input.value;
+    return;
+  }
+  if (!(input instanceof HTMLInputElement) || !["weight", "repetitions"].includes(input.name)) return;
+  ui.draft[input.name] = input.value;
+  const form = input.closest("#set-form");
+  if (!form) return;
+  form.querySelector('[type="submit"]').disabled =
+    parseWeight(ui.draft.weight) === null || parseRepetitions(ui.draft.repetitions) === null;
+  input.removeAttribute("aria-invalid");
+});
+
+view.addEventListener("submit", (event) => {
+  if (event.target.id === "history-edit-form") {
+    event.preventDefault();
+    void submitHistoryEdit();
+    return;
+  }
+  if (event.target.id !== "set-form") return;
+  event.preventDefault();
+  if (!state.active) return;
+  if (state.active.sets.length >= MAX_WORKOUT_SETS) {
+    showNotice("Este treino atingiu o limite de " + MAX_WORKOUT_SETS + " séries.");
+    return;
+  }
+  const weightKg = parseWeight(ui.draft.weight);
+  const repetitions = parseRepetitions(ui.draft.repetitions);
+  if (weightKg === null || repetitions === null) {
+    showNotice("Confirma a carga e introduz repetições inteiras positivas.");
+    return;
+  }
+  const set = { id: makeId(), exerciseId: state.active.exerciseId, weightKg, repetitions };
+  const active = { ...state.active, sets: [...state.active.sets, set] };
+  if (save({ ...state, active })) {
+    ui.draft = { weight: "", repetitions: "" };
+    render();
+    focusById("set-weight");
+    showNotice("Série guardada.", "success");
+  }
+});
+
+view.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-action]");
+  if (!target || !view.contains(target)) return;
+  const action = target.dataset.action;
+  if (action === "start-workout" && !state.active) {
+    ui.draft = { weight: "", repetitions: "" };
+    update({ ...state, active: { id: makeId(), startedAt: new Date().toISOString(), sets: [], exerciseId: CATALOG[0].id } },
+      "Treino iniciado.", "exercise-picker-trigger");
+  } else if (action === "open-picker" && state.active) {
+    ui.pickerOpen = true;
+    ui.machineOnly = false;
+    ui.pickerPage = 0;
+    render();
+  } else if (action === "close-picker") {
+    ui.pickerOpen = false;
+    render();
+    focusById("exercise-picker-trigger");
+  } else if (action === "picker-filter") {
+    ui.machineOnly = target.dataset.filter === "machines";
+    ui.pickerPage = 0;
+    render();
+  } else if (action === "picker-page" && ui.pickerOpen) {
+    const pageCount = Math.ceil(CATALOG.filter((exercise) => !ui.machineOnly || exercise.machine).length / exercisesPerPage);
+    ui.pickerPage = Math.max(0, Math.min(pageCount - 1, ui.pickerPage + Number(target.dataset.step)));
+    render();
+    if (!view.querySelector('[data-focus-id="' + target.dataset.focusId + '"]')?.disabled) focusById(target.dataset.focusId);
+    focusById(ui.machineOnly ? "filter-machines" : "filter-all");
+  } else if (action === "select-exercise" && state.active) {
+    const exerciseId = target.dataset.exerciseId;
+    if (!CATALOG.some((exercise) => exercise.id === exerciseId)) return;
+    if (save({ ...state, active: { ...state.active, exerciseId } })) {
+      ui.pickerOpen = false;
+      render();
+      focusById("exercise-picker-trigger");
+    }
+  } else if (action === "remove-set" && state.active) {
+    const active = { ...state.active, sets: state.active.sets.filter((set) => set.id !== target.dataset.setId) };
+    update({ ...state, active }, "Série removida.", "set-weight");
+  } else if (action === "finish-workout" && state.active?.sets.length) {
+    const completed = { ...state.active, completedAt: new Date().toISOString() };
+    const history = [completed, ...state.history.filter((workout) => workout.id !== completed.id)];
+    if (update({ ...state, active: null, history, selectedWorkoutId: completed.id }, "Treino concluído e guardado.")) {
+      location.hash = "#historico";
+    }
+  } else if (action === "open-history") {
+    historyEdit = null;
+    update({ ...state, selectedWorkoutId: target.dataset.workoutId }, null, "history-back");
+  } else if (action === "history-back") {
+    historyEdit = null;
+    update({ ...state, selectedWorkoutId: null }, null, "history-list-heading");
+  } else if (action === "edit-history") {
+    const workout = state.history.find((entry) => entry.id === state.selectedWorkoutId);
+    if (!workout) return;
+    historyEdit = { workout, saving: false, sets: workout.sets.map(({ id, exerciseId, weightKg, repetitions }) =>
+      ({ id, exerciseId, weight: String(weightKg), repetitions: String(repetitions) })) };
+    render();
+    view.querySelector("#history-edit-form select")?.focus();
+  } else if (action === "cancel-history-edit" && !historyEdit?.saving) {
+    historyEdit = null;
+    render();
+    focusById("edit-history");
+  } else if (action === "add-history-set" && historyEdit && !historyEdit.saving) {
+    const sets = historyEdit.sets;
+    if (sets.length >= MAX_WORKOUT_SETS) {
+      showNotice("Este treino atingiu o limite de " + MAX_WORKOUT_SETS + " séries.");
+      return;
+    }
+    sets.push({ id: makeId(), exerciseId: sets.at(-1).exerciseId, weight: "", repetitions: "" });
+    render();
+    view.querySelector('input[name="weight"][data-edit-index="' + (sets.length - 1) + '"]')?.focus();
+  } else if (action === "remove-history-set" && historyEdit && !historyEdit.saving && historyEdit.sets.length > 1) {
+    const index = Number(target.dataset.editIndex);
+    historyEdit.sets.splice(index, 1);
+    render();
+    view.querySelector('select[data-edit-index="' + Math.min(index, historyEdit.sets.length - 1) + '"]')?.focus();
+  } else if (action === "body-side") {
+    const bodySide = target.dataset.value;
+    update({ ...state, bodySide, selectedMuscle: bodySide === "FRONT" ? "CHEST" : "LATS" }, null, "side-" + bodySide);
+  } else if (action === "body-figure") {
+    const bodyFigure = target.dataset.value;
+    if (BODY_FIGURES.includes(bodyFigure) && state.bodyFigure !== bodyFigure) {
+      update({ ...state, bodyFigure, bodyFigurePending: true }, null, "figure-" + bodyFigure);
+    }
+  } else if (action === "retry-sync") {
+    connectSync();
+    render();
+  } else if (action === "import-guest") {
+    const guest = guestWorkoutsForAccount(guestWorkspace, state);
+    if ((guest.history.length || guest.active) && currentUid) {
+      const history = mergeHistory(guest.history, state.history);
+      update({ ...state, history, active: state.active ?? guest.active }, "Treinos importados para esta conta.");
+    }
+  } else if (action === "select-muscle") {
+    selectMuscle(target.dataset.muscle);
+  } else if (action === "open-rank-guide") {
+    ui.rankGuideOpen = true;
+    render();
+  } else if (action === "close-rank-guide") {
+    ui.rankGuideOpen = false;
+    render();
+  }
+});
+
+view.addEventListener("keydown", (event) => {
+  const target = event.target.closest('.muscle-region[role="button"]');
+  if (target && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    selectMuscle(target.dataset.muscle);
+  }
+});
+
+document.body.addEventListener("click", async (event) => {
+  const action = event.target.closest("[data-auth-action]")?.dataset.authAction;
+  if (!action) return;
+  if (action === "toggle" && !authBusyAction) {
+    registering = !registering;
+    authPassword.value = "";
+    showAuthError("");
+    updateAuthControls();
+    authEmail.focus();
+  } else if (action === "retry" && !authBusyAction) {
+    void initializeAuthentication();
+  } else if (action === "sign-out" && auth && authSdk && !authBusyAction) {
+    authBusyAction = "sign-out";
+    render();
+    try {
+      await authSdk.signOut(auth);
+    } catch {
+      authBusyAction = null;
+      render();
+      showNotice("Não foi possível terminar sessão.");
+    }
+  }
+});
+
+authForm.addEventListener("input", () => {
+  showAuthError("");
+});
+
+authForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!firebaseConfigured || !auth || !authSdk || authBusyAction) return;
+  const email = authEmail.value.trim();
+  const password = authPassword.value;
+  const nick = authNickname.value;
+  const figure = authBodyFigure.value;
+  if (!email || !authEmail.validity.valid) {
+    showAuthError("Introduz um endereço de e-mail válido.");
+    authEmail.focus();
+    return;
+  }
+  if (password.length < 6) {
+    showAuthError("Introduz uma palavra-passe com pelo menos seis caracteres.");
+    authPassword.focus();
+    return;
+  }
+  if (registering && (!validNickname(nick) || !BODY_FIGURES.includes(figure))) {
+    showAuthError(!validNickname(nick) ? "Escolhe um nick de até 40 caracteres, sem espaços." : "Escolhe a figura do corpo.");
+    (validNickname(nick) ? authBodyFigure : authNickname).focus();
+    return;
+  }
+  const signup = registering;
+  authBusyAction = signup ? "sign-up" : "sign-in";
+  showAuthError("");
+  updateAuthControls();
+  try {
+    const credential = signup
+      ? await authSdk.createUserWithEmailAndPassword(auth, email, password)
+      : await authSdk.signInWithEmailAndPassword(auth, email, password);
+    handleAuthStateChange(credential.user, signup ? { nick, figure } : null);
+  } catch (error) {
+    authPassword.value = "";
+    showAuthError(authFailureMessage(error));
+    authBusyAction = null;
+    updateAuthControls();
+    authPassword.focus();
+  }
+});
+
+window.addEventListener("hashchange", render);
+window.addEventListener("online", () => {
+  if (cloudSync?.readError || cloudSync?.writeError) connectSync();
+});
+render();
+
+loadBodyRegions()
+  .then((data) => { bodyRegions = data; if (route() === "corpo") render(); })
+  .catch(() => { bodyRegionsIssue = true; if (route() === "corpo") render(); });
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./service-worker.js", { scope: "./", updateViaCache: "none" }).catch(() => {});
+  });
+}
+
+void initializeAuthentication();

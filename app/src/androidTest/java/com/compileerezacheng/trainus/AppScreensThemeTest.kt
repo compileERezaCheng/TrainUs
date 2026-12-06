@@ -15,6 +15,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.compileerezacheng.trainus.data.FirebaseSocialRepository
+import com.compileerezacheng.trainus.data.SocialListState
 import com.compileerezacheng.trainus.data.LocalWorkoutRepository
 import com.compileerezacheng.trainus.data.awaitResult
 import com.compileerezacheng.trainus.domain.AccountProfile
@@ -84,7 +85,10 @@ class AppScreensThemeTest {
                 scenario.onActivity { activity ->
                     activity.setContent {
                         TrainUsTheme(darkTheme = dark, dynamicColor = false) {
-                            GroupsHomeScreen(AccountProfile("theme-$dark", "Treinador", null), social, workouts) {}
+                            GroupsHomeScreen(
+                                AccountProfile("theme-$dark", "Treinador", null), social, workouts,
+                                SocialListState(loading = true), onRetryGroups = {}, onOpenGroup = {},
+                            )
                         }
                     }
                 }

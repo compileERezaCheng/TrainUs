@@ -30,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -79,6 +80,7 @@ internal fun GroupDetailScreen(
     onOpenProfile: (String) -> Unit,
     incomingRequests: Int,
     onOpenNotifications: () -> Unit,
+    onActiveChatChanged: (String?) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val uid = profile.uid
@@ -89,6 +91,11 @@ internal fun GroupDetailScreen(
     val stateHolder = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+
+    DisposableEffect(groupId, page) {
+        onActiveChatChanged(groupId.takeIf { page == GroupPage.CHAT })
+        onDispose { onActiveChatChanged(null) }
+    }
 
     fun leaveGroup() {
         leaving = true
@@ -209,11 +216,11 @@ private fun GroupInformation(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    LaunchedEffect(group.id, group.inviteCode, isAdmin, codeRetry) {
+    LaunchedEffect(group.id, isAdmin, codeRetry) {
         pending = true
         error = null
         try {
-            code = social.groupInviteCode(group.id)
+            code = if (isAdmin) social.currentGroupInviteCode(group.id) else null
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -246,16 +253,30 @@ private fun GroupInformation(
             }
         }
         Text(stringResource(R.string.group_timezone, group.timeZone), style = MaterialTheme.typography.bodySmall)
-        Text(stringResource(R.string.invite_code_label), style = MaterialTheme.typography.titleMedium)
-        if (pending) CircularProgressIndicator()
-        else if (code == null) {
-            if (isAdmin || error != null) {
+        if (isAdmin) {
+            Text(stringResource(R.string.invite_code_label), style = MaterialTheme.typography.titleMedium)
+            if (pending) CircularProgressIndicator()
+            else if (error != null) {
+                Text(checkNotNull(error), color = MaterialTheme.colorScheme.error)
                 OutlinedButton(onClick = { codeRetry++ }) { Text(stringResource(R.string.retry)) }
-            } else {
-                Text(stringResource(R.string.group_invite_waiting_for_admin))
+            } else if (code == null) {
+                OutlinedButton(onClick = {
+                    pending = true
+                    scope.launch {
+                        try {
+                            code = social.groupInviteCode(group.id)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            error = context.firebaseError(failure, R.string.invitation_failed)
+                        } finally {
+                            pending = false
+                        }
+                    }
+                }) { Text(stringResource(R.string.generate_invite_code)) }
             }
         }
-        code?.let { value ->
+        code?.takeIf { isAdmin && !pending && error == null }?.let { value ->
             Text(value, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.testTag("group-invite-code"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { clipboard.setText(AnnotatedString(value)); copied = true }) {
@@ -266,6 +287,22 @@ private fun GroupInformation(
                     context.startActivity(Intent.createChooser(send, context.getString(R.string.share_invite_code)))
                 }) { Text(stringResource(R.string.share_invite_code)) }
             }
+            TextButton(onClick = {
+                pending = true
+                scope.launch {
+                    try {
+                        social.revokeGroupInviteCode(group.id)
+                        code = null
+                        copied = false
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        error = context.firebaseError(failure, R.string.invitation_failed)
+                    } finally {
+                        pending = false
+                    }
+                }
+            }) { Text(stringResource(R.string.revoke_invite_code)) }
         }
         if (copied) Text(stringResource(R.string.invite_code_copied))
 

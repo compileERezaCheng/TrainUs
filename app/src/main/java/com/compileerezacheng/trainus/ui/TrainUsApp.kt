@@ -33,6 +33,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.compileerezacheng.trainus.R
+import com.compileerezacheng.trainus.AppNotificationRoute
+import com.compileerezacheng.trainus.NotificationCenter
+import com.compileerezacheng.trainus.NotificationPreferences
+import com.compileerezacheng.trainus.SocialPush
 import com.compileerezacheng.trainus.data.FirebaseSocialRepository
 import com.compileerezacheng.trainus.data.ProfileLoadState
 import com.compileerezacheng.trainus.data.LocalWorkoutRepository
@@ -64,6 +68,8 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 
 @Composable
@@ -71,6 +77,8 @@ internal fun TrainUsApp(
     repository: LocalWorkoutRepository,
     blackTheme: Boolean = false,
     onBlackThemeChange: (Boolean) -> Unit = {},
+    notificationRoute: AppNotificationRoute? = null,
+    onNotificationRouteHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val social = remember(context) { FirebaseSocialRepository(context.applicationContext) }
@@ -79,6 +87,12 @@ internal fun TrainUsApp(
     var signupDraftUid by rememberSaveable { mutableStateOf<String?>(null) }
     var signupDraftNick by rememberSaveable { mutableStateOf<String?>(null) }
     val account = currentUser
+    LaunchedEffect(account?.uid) { NotificationCenter.activateAccount(context, account?.uid) }
+    LaunchedEffect(notificationRoute, account?.uid) {
+        if (account != null && notificationRoute != null && notificationRoute.uid != account.uid) {
+            onNotificationRouteHandled()
+        }
+    }
     if (account == null) {
         AuthScreen { user, nick ->
             signupDraftUid = user.uid.takeIf { nick != null }
@@ -86,17 +100,17 @@ internal fun TrainUsApp(
             currentUser = user
         }
     } else {
-        DisposableEffect(auth) {
-            val listener = FirebaseAuth.AuthStateListener {
-                if (it.currentUser?.uid != signupDraftUid) {
-                    signupDraftUid = null
-                    signupDraftNick = null
-                }
-                currentUser = it.currentUser
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener {
+            if (it.currentUser?.uid != signupDraftUid) {
+                signupDraftUid = null
+                signupDraftNick = null
             }
-            auth.addAuthStateListener(listener)
-            onDispose { auth.removeAuthStateListener(listener) }
+            currentUser = it.currentUser
         }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
         var authNick by remember(account.uid) { mutableStateOf(account.displayName?.takeIf(String::isNotBlank)) }
         var profileState by remember(account.uid) { mutableStateOf<ProfileLoadState>(ProfileLoadState.Loading) }
         var retryProfile by remember(account.uid) { mutableStateOf(0) }
@@ -138,6 +152,8 @@ internal fun TrainUsApp(
                 profileReady = state is ProfileLoadState.Ready,
                 blackTheme = blackTheme,
                 onBlackThemeChange = onBlackThemeChange,
+                notificationRoute = notificationRoute,
+                onNotificationRouteHandled = onNotificationRouteHandled,
             )
             state == ProfileLoadState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
@@ -152,7 +168,7 @@ internal fun TrainUsApp(
                 },
             )
             state is ProfileLoadState.Unavailable -> ProfileUnavailableScreen(
-                state.accessDenied, onRetry = { retryProfile++ }, onSignOut = auth::signOut,
+                state.accessDenied, onRetry = { retryProfile++ }, onSignOut = { SocialPush.signOut(context) },
             )
         }
     }
@@ -172,6 +188,7 @@ private fun ProfileUnavailableScreen(accessDenied: Boolean, onRetry: () -> Unit,
 
 @Composable
 private fun ProfileSetupScreen(account: FirebaseUser, initialNick: String, onSaved: (String) -> Unit) {
+    val context = LocalContext.current
     var nick by rememberSaveable(account.uid) { mutableStateOf(initialNick) }
     var error by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf(false) }
@@ -209,7 +226,7 @@ private fun ProfileSetupScreen(account: FirebaseUser, initialNick: String, onSav
                 }
             },
         ) { Text(stringResource(R.string.save)) }
-        androidx.compose.material3.TextButton(onClick = { FirebaseAuth.getInstance().signOut() }) {
+        androidx.compose.material3.TextButton(onClick = { SocialPush.signOut(context) }) {
             Text(stringResource(R.string.sign_out))
         }
     }
@@ -233,6 +250,8 @@ private fun AppShell(
     profileReady: Boolean,
     blackTheme: Boolean,
     onBlackThemeChange: (Boolean) -> Unit,
+    notificationRoute: AppNotificationRoute?,
+    onNotificationRouteHandled: () -> Unit,
 ) {
     var destination by rememberSaveable(profile.uid) { mutableStateOf(AppDestination.GROUPS) }
     var selectedGroupId by rememberSaveable(profile.uid) { mutableStateOf<String?>(null) }
@@ -243,6 +262,16 @@ private fun AppShell(
     val stateHolder = rememberSaveableStateHolder()
     val user = remember(profile.uid, profile.nick) { User(profile.uid, profile.nick) }
     val context = LocalContext.current
+    var notificationPreferences by remember(profile.uid) {
+        mutableStateOf(NotificationCenter.preferences(context, profile.uid))
+    }
+    LaunchedEffect(profile.uid, notificationPreferences) { SocialPush.sync(context) }
+    var groupRetry by remember(profile.uid) { mutableStateOf(0) }
+    val groupState by remember(profile.uid, groupRetry, social) {
+        social.observeGroups(profile.uid)
+    }.collectAsState(SocialListState(loading = true))
+    val retentionDays by remember(social) { social.observeChatRetentionDays() }.collectAsState(7)
+    var knownIncomingRequestIds by remember(profile.uid) { mutableStateOf<Set<String>?>(null) }
     var figure by remember(profile.uid) { mutableStateOf(context.readBodyFigure(profile.uid)) }
     var rankRevision by remember(profile.uid) { mutableStateOf(0) }
     var friendRetry by remember(profile.uid) { mutableStateOf(0) }
@@ -251,6 +280,80 @@ private fun AppShell(
     val friendships by remember(profile.uid, social, friendRetry) { social.observeFriendships(profile.uid) }
         .collectAsState(SocialListState(loading = true))
     val incomingRequests = friendships.items.count { !it.accepted && it.toUid == profile.uid }
+    LaunchedEffect(profile.uid, friendships) {
+        if (friendships.unavailable) {
+            knownIncomingRequestIds = null
+        } else if (!friendships.loading) {
+            val incoming = friendships.items.filter { !it.accepted && it.toUid == profile.uid }
+            val ids = incoming.mapTo(mutableSetOf()) { it.id }
+            val known = knownIncomingRequestIds
+            if (known == null) {
+                knownIncomingRequestIds = ids
+            } else {
+                incoming.filter { it.id !in known }.forEach {
+                    NotificationCenter.showFriendRequest(context, profile.uid, it.id)
+                }
+                knownIncomingRequestIds = known + ids
+            }
+        }
+    }
+    val authorizedGroupIds = if (groupState.loading || groupState.unavailable) emptyList()
+        else groupState.items.map { it.id }
+    LaunchedEffect(profile.uid, authorizedGroupIds, retentionDays, notificationPreferences.groupMessages) {
+        authorizedGroupIds.forEach { groupId ->
+            launch {
+                var knownMessageIds: Set<String>? = null
+                social.observeMessages(groupId, com.compileerezacheng.trainus.domain.chatRetentionCutoff(retentionDays))
+                    .collect { messages ->
+                        if (messages.unavailable) {
+                            knownMessageIds = null
+                        } else if (!messages.loading) {
+                            val ids = messages.items.mapTo(mutableSetOf()) { it.id }
+                            val known = knownMessageIds
+                            if (known == null) {
+                                knownMessageIds = ids
+                            } else {
+                                val groupName = groupState.items.firstOrNull { it.id == groupId }?.name.orEmpty()
+                                messages.items.filter { it.id !in known && it.authorUid != profile.uid }
+                                    .forEach { NotificationCenter.showGroupMessage(context, profile.uid, groupId, groupName, it.id) }
+                                knownMessageIds = known + ids
+                            }
+                        }
+                    }
+            }
+        }
+    }
+    LaunchedEffect(profile.uid, notificationRoute) {
+        val route = notificationRoute?.takeIf { it.uid == profile.uid } ?: return@LaunchedEffect
+        when (route.destination) {
+            NotificationCenter.FRIEND_REQUESTS -> {
+                viewingProfile = null
+                viewingNotifications = true
+                onNotificationRouteHandled()
+            }
+            NotificationCenter.GROUP -> {
+                val membership = withTimeoutOrNull(10_000) {
+                    social.observeGroups(profile.uid).first { groups ->
+                        !groups.loading && !groups.unavailable && groups.items.any { it.id == route.groupId }
+                    }
+                }
+                if (membership != null && FirebaseAuth.getInstance().currentUser?.uid == profile.uid) {
+                    viewingProfile = null
+                    viewingNotifications = false
+                    destination = AppDestination.GROUPS
+                    selectedGroupId = route.groupId
+                }
+                onNotificationRouteHandled()
+            }
+            NotificationCenter.TRAINING -> {
+                viewingProfile = null
+                viewingNotifications = false
+                destination = AppDestination.TRAINING
+                selectedGroupId = null
+                onNotificationRouteHandled()
+            }
+        }
+    }
     val syncedBody by remember(profile.uid, social) { social.observeBodyProfile(profile.uid) }.collectAsState(null)
     val ownBody = SharedBodyProfile(figure.name, ranks ?: syncedBody?.ranks.orEmpty())
 
@@ -289,6 +392,10 @@ private fun AppShell(
                 Log.w("TrainUsApp", "Could not share the user's body ranks", failure)
             }
         }
+    }
+    fun updateNotificationPreferences(value: NotificationPreferences) {
+        NotificationCenter.savePreferences(context, profile.uid, value)
+        notificationPreferences = value
     }
     fun openProfile(uid: String) {
         profilePage = OwnProfilePage.PROFILE
@@ -340,6 +447,8 @@ private fun AppShell(
                             }
                             OwnProfilePage.SETTINGS -> ProfileSettingsScreen(
                                 profile.uid, social, figure,
+                                notificationPreferences = notificationPreferences,
+                                onNotificationPreferencesChange = ::updateNotificationPreferences,
                                 onFigureChange = {
                                     context.saveBodyFigure(profile.uid, it)
                                     figure = it
@@ -366,7 +475,8 @@ private fun AppShell(
                             val groupId = selectedGroupId
                             if (groupId == null) {
                                 GroupsHomeScreen(
-                                    profile, social, repository,
+                                    profile, social, repository, groupState,
+                                    onRetryGroups = { groupRetry++ },
                                     onOpenInvite = { pendingInvite = it },
                                     onOpenOwnProfile = { openProfile(profile.uid) },
                                     incomingRequests = incomingRequests,
@@ -379,6 +489,7 @@ private fun AppShell(
                                     groupId, profile, social, onOpenProfile = ::openProfile,
                                     incomingRequests = incomingRequests,
                                     onOpenNotifications = ::openNotifications,
+                                    onActiveChatChanged = { NotificationCenter.activeChatGroupId = it },
                                     onBack = { selectedGroupId = null },
                                 )
                             }

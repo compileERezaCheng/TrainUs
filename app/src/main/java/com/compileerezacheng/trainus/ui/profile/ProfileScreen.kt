@@ -1,6 +1,11 @@
 package com.compileerezacheng.trainus.ui.profile
 
+import android.Manifest
+import android.app.TimePickerDialog
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -41,7 +46,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.compileerezacheng.trainus.NotificationPreferences
 import com.compileerezacheng.trainus.R
+import com.compileerezacheng.trainus.SocialPush
 import com.compileerezacheng.trainus.data.FirebaseSocialRepository
 import com.compileerezacheng.trainus.data.ProfileLoadState
 import com.compileerezacheng.trainus.domain.AccountProfile
@@ -52,7 +60,6 @@ import com.compileerezacheng.trainus.ui.body.BodyFigurePicker
 import com.compileerezacheng.trainus.ui.components.BackButton
 import com.compileerezacheng.trainus.ui.components.ProfileAvatar
 import com.compileerezacheng.trainus.ui.firebaseError
-import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -94,6 +101,8 @@ internal fun ProfileSettingsScreen(
     uid: String,
     social: FirebaseSocialRepository,
     figure: BodyFigure,
+    notificationPreferences: NotificationPreferences,
+    onNotificationPreferencesChange: (NotificationPreferences) -> Unit,
     onFigureChange: (BodyFigure) -> Unit,
     blackTheme: Boolean,
     onBlackThemeChange: (Boolean) -> Unit,
@@ -106,6 +115,45 @@ internal fun ProfileSettingsScreen(
     var pending by remember(uid) { mutableStateOf(false) }
     var error by remember(uid) { mutableStateOf<String?>(null) }
     val publicLabel = stringResource(R.string.public_profile)
+    var pendingNotificationOption by remember(uid) { mutableStateOf<NotificationOption?>(null) }
+    var notificationPermissionDenied by remember(uid) { mutableStateOf(false) }
+
+    fun applyNotificationOption(option: NotificationOption, enabled: Boolean) {
+        val updated = when (option) {
+            NotificationOption.FRIENDS -> notificationPreferences.copy(friendRequests = enabled)
+            NotificationOption.GROUPS -> notificationPreferences.copy(groupMessages = enabled)
+            NotificationOption.REMINDER -> notificationPreferences.copy(workoutReminder = enabled)
+        }
+        onNotificationPreferencesChange(updated)
+    }
+
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        pendingNotificationOption?.let { option ->
+            if (granted) {
+                notificationPermissionDenied = false
+                applyNotificationOption(option, true)
+            } else {
+                notificationPermissionDenied = true
+            }
+        }
+        pendingNotificationOption = null
+    }
+
+    fun setNotificationOption(option: NotificationOption, enabled: Boolean) {
+        if (!enabled) {
+            applyNotificationOption(option, false)
+        } else if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingNotificationOption = option
+            notificationPermissionDenied = false
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            applyNotificationOption(option, true)
+        }
+    }
 
     BackHandler { if (!pending) onBack() }
     Column(
@@ -152,10 +200,67 @@ internal fun ProfileSettingsScreen(
             )
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Text(stringResource(R.string.notification_settings_title), style = MaterialTheme.typography.titleLarge)
+        NotificationToggleRow(
+            R.string.notification_friend_requests, "notification-friend-requests",
+            notificationPreferences.friendRequests,
+        ) { setNotificationOption(NotificationOption.FRIENDS, it) }
+        NotificationToggleRow(
+            R.string.notification_group_messages, "notification-group-messages",
+            notificationPreferences.groupMessages,
+        ) { setNotificationOption(NotificationOption.GROUPS, it) }
+        NotificationToggleRow(
+            R.string.notification_workout_reminder, "notification-workout-reminder",
+            notificationPreferences.workoutReminder,
+        ) { setNotificationOption(NotificationOption.REMINDER, it) }
+        OutlinedButton(
+            enabled = notificationPreferences.workoutReminder,
+            modifier = Modifier.testTag("notification-reminder-time"),
+            onClick = {
+                TimePickerDialog(
+                    context,
+                    { _, hour, minute ->
+                        onNotificationPreferencesChange(notificationPreferences.copy(hour = hour, minute = minute))
+                    },
+                    notificationPreferences.hour,
+                    notificationPreferences.minute,
+                    DateFormat.is24HourFormat(context),
+                ).show()
+            },
+        ) {
+            Text(stringResource(R.string.notification_reminder_time))
+            Text("  %02d:%02d".format(notificationPreferences.hour, notificationPreferences.minute))
+        }
+        if (notificationPermissionDenied) {
+            Text(
+                stringResource(R.string.notification_permission_denied),
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         AppLanguagePicker()
-        OutlinedButton(enabled = !pending, onClick = { FirebaseAuth.getInstance().signOut() }) {
+        OutlinedButton(enabled = !pending, onClick = { SocialPush.signOut(context) }) {
             Text(stringResource(R.string.sign_out))
         }
+    }
+}
+
+private enum class NotificationOption { FRIENDS, GROUPS, REMINDER }
+
+@Composable
+private fun NotificationToggleRow(
+    label: Int,
+    tag: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val labelText = stringResource(label)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(labelText, Modifier.weight(1f).padding(end = 12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(tag).semantics { contentDescription = labelText },
+        )
     }
 }
 

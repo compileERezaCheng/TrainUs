@@ -15,6 +15,7 @@ class TrainUsApplication : Application() {
                 this,
                 FirebaseOptions.Builder()
                     .setApplicationId(BuildConfig.FIREBASE_APP_ID)
+                    .setGcmSenderId(BuildConfig.FIREBASE_SENDER_ID)
                     .setApiKey(BuildConfig.FIREBASE_API_KEY)
                     .setProjectId(BuildConfig.FIREBASE_PROJECT_ID)
                     .build(),

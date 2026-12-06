@@ -7,7 +7,8 @@ import org.junit.Test
 class GroupInviteCodeTest {
     @Test
     fun normalizesCopiedCodesAndRejectsOtherInput() {
-        assertEquals("K7V9P", GroupInviteCode.parse("  k7v9p "))
+        val code = "K7V9P4AbCDefGhJKmNpQrSTu"
+        assertEquals(code.uppercase(), GroupInviteCode.parse("  $code "))
         assertNull(GroupInviteCode.parse("K7V9"))
         assertNull(GroupInviteCode.parse("K7V9PA"))
         assertNull(GroupInviteCode.parse("00O1I"))

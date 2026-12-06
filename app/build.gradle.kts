@@ -26,6 +26,7 @@ val demoAppId = "1:1234567890:android:1234567890abcdef"
 val demoKey = "A" + "0".repeat(38)
 val firebaseProjectId = firebaseProperty("trainusFirebaseProjectId", firebaseProject?.get("project_id") as? String ?: demoProject)
 val firebaseAppId = firebaseProperty("trainusFirebaseAppId", (firebaseClient?.get("client_info") as? Map<*, *>)?.get("mobilesdk_app_id") as? String ?: demoAppId)
+val firebaseSenderId = firebaseProperty("trainusFirebaseSenderId", firebaseAppId.split(':').getOrElse(1) { "" })
 val firebaseKey = firebaseProperty("trainusFirebaseApiKey", (firebaseClient?.get("api_key") as? List<*>).orEmpty()
     .filterIsInstance<Map<*, *>>().firstOrNull()?.get("current_key") as? String ?: demoKey)
 val debugUsesEmulators = providers.gradleProperty("trainusFirebaseEmulators")
@@ -42,14 +43,17 @@ android {
         applicationId = packageName
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.1.0"
+        versionCode = 9
+        versionName = "0.1.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "FIREBASE_PROJECT_ID", quoteBuildConfig(firebaseProjectId))
         buildConfigField("String", "FIREBASE_APP_ID", quoteBuildConfig(firebaseAppId))
+        buildConfigField("String", "FIREBASE_SENDER_ID", quoteBuildConfig(firebaseSenderId))
         buildConfigField("String", "FIREBASE_API_KEY", quoteBuildConfig(firebaseKey))
         buildConfigField("boolean", "FIREBASE_USE_EMULATORS", "false")
+        buildConfigField("boolean", "SOCIAL_PUSH_ENABLED", providers.gradleProperty("trainusSocialPush")
+            .orElse((firebaseProjectId != demoProject).toString()).get().toBooleanStrict().toString())
     }
 
     buildTypes {
@@ -57,11 +61,13 @@ android {
             if (debugUsesEmulators) {
                 buildConfigField("String", "FIREBASE_PROJECT_ID", quoteBuildConfig(demoProject))
                 buildConfigField("String", "FIREBASE_APP_ID", quoteBuildConfig(demoAppId))
+                buildConfigField("String", "FIREBASE_SENDER_ID", quoteBuildConfig(demoAppId.split(':')[1]))
                 buildConfigField("String", "FIREBASE_API_KEY", quoteBuildConfig(demoKey))
                 buildConfigField("boolean", "FIREBASE_USE_EMULATORS", "true")
             }
         }
         release {
+            isDebuggable = false
             buildConfigField("boolean", "FIREBASE_USE_EMULATORS", "false")
             optimization {
                 enable = false
@@ -92,6 +98,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
+    implementation(libs.firebase.messaging)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
