@@ -4,6 +4,11 @@ const { initializeApp } = require("firebase-admin/app");
 const { getStorage } = require("firebase-admin/storage");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 
+const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { getMessaging } = require("firebase-admin/messaging");
+const { info } = require("firebase-functions/logger");
+const { sendSocialPush, socialPushEventId } = require("./social-push");
+
 initializeApp();
 const db = getFirestore();
 const now = () => FieldValue.serverTimestamp();
@@ -366,3 +371,15 @@ exports.sendGroupMessage = onCall(async (request) => {
     return { messageId: id, duplicate: false };
   });
 });
+
+async function dispatchSocialPush(event) {
+  if (!event.data) return;
+  const local = process.env.FUNCTIONS_EMULATOR === "true" || process.env.FIRESTORE_EMULATOR_HOST ||
+    process.env.GCLOUD_PROJECT?.startsWith("demo-");
+  await sendSocialPush(db, event.data, socialPushEventId(event.data), local
+    ? async message => { info("Simulated social push", { destination: message.data.destination }); }
+    : message => getMessaging().send(message));
+}
+
+exports.pushFriendRequest = onDocumentCreated({ document: "friendships/{id}", retry: true }, dispatchSocialPush);
+exports.pushGroupMessage = onDocumentCreated({ document: "groups/{groupId}/messages/{id}", retry: true }, dispatchSocialPush);

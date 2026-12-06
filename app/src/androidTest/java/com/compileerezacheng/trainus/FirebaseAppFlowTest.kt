@@ -226,7 +226,7 @@ class FirebaseAppFlowTest {
                     assertTrue(social.readProfilePhoto("groups/${group.id}/assets/avatar").isNotEmpty())
                     val token = checkNotNull(social.groupInviteCode(group.id))
                     assertEquals(5, token.length)
-                    assertEquals(token, social.groupInviteCode(group.id))
+        assertEquals(token, social.currentGroupInviteCode(group.id))
                     assertEquals("Grupo com fotografia", social.previewGroupInviteCode(token))
                 }
                 waitForText("Grupo com fotografia")

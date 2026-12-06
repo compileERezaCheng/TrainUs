@@ -1,6 +1,5 @@
 package com.compileerezacheng.trainus.ui.groups
 
-import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -59,10 +58,10 @@ import com.compileerezacheng.trainus.data.FirebaseSocialRepository
 import com.compileerezacheng.trainus.data.SocialListState
 import com.compileerezacheng.trainus.data.LocalWorkoutRepository
 import com.compileerezacheng.trainus.domain.AccountProfile
+import com.compileerezacheng.trainus.domain.GroupSummary
 import com.compileerezacheng.trainus.domain.GroupInviteCode
 import com.compileerezacheng.trainus.domain.GroupMember
 import com.compileerezacheng.trainus.domain.GroupMessage
-import com.compileerezacheng.trainus.domain.GroupSummary
 import com.compileerezacheng.trainus.domain.chatRetentionCutoff
 import com.compileerezacheng.trainus.domain.defaultChatRetentionDays
 import com.compileerezacheng.trainus.ui.components.ProfileAvatar
@@ -87,6 +86,8 @@ internal fun GroupsHomeScreen(
     profile: AccountProfile,
     social: FirebaseSocialRepository,
     workouts: LocalWorkoutRepository,
+    groupState: SocialListState<GroupSummary>,
+    onRetryGroups: () -> Unit,
     onOpenInvite: (String) -> Unit = {},
     onOpenOwnProfile: () -> Unit = {},
     incomingRequests: Int = 0,
@@ -94,10 +95,6 @@ internal fun GroupsHomeScreen(
     onProgressChanged: () -> Unit = {},
     onOpenGroup: (String) -> Unit,
 ) {
-    var groupRetry by remember(profile.uid) { mutableStateOf(0) }
-    val groupState by remember(profile.uid, groupRetry, social) {
-        social.observeGroups(profile.uid)
-    }.collectAsState(initial = SocialListState(loading = true))
     val groups = groupState.items
     var localTrainings by remember(profile.uid) { mutableStateOf(false) }
     var createDialog by remember { mutableStateOf(false) }
@@ -135,7 +132,7 @@ internal fun GroupsHomeScreen(
             Card {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.groups_offline), color = MaterialTheme.colorScheme.error)
-                    OutlinedButton(onClick = { groupRetry++ }) { Text(stringResource(R.string.retry)) }
+                    OutlinedButton(onClick = onRetryGroups) { Text(stringResource(R.string.retry)) }
                 }
             }
         }
@@ -305,21 +302,6 @@ internal fun GroupChat(
             val midnight = now.atZone(ZoneOffset.UTC).toLocalDate().plusDays(1)
                 .atStartOfDay(ZoneOffset.UTC).toInstant()
             delay(Duration.between(now, midnight).toMillis().coerceAtLeast(1))
-        }
-    }
-    val chatOnline = !latest.loading && !latest.unavailable
-    LaunchedEffect(group.id, social, cutoff, chatOnline) {
-        if (!chatOnline) return@LaunchedEffect
-        while (true) {
-            try {
-                social.deleteExpiredMessages(group.id, cutoff)
-                break
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                Log.w("GroupChat", "Could not delete expired messages", failure)
-                delay(15 * 60 * 1000L)
-            }
         }
     }
     LaunchedEffect(latest.items, cutoff) {

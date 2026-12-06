@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="Regista os teus treinos e acompanha os teus ranks com a tua conta TrainUs.">
+  <title>TrainUs</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./assets/icon-180.png">
+  <link rel="icon" href="./assets/icon-32.png" type="image/png" sizes="32x32">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <main id="auth-view" class="auth-screen" aria-labelledby="auth-title">
+    <section class="auth-card">
+      <img class="auth-icon" src="./assets/icon-192.png" width="56" height="56" alt="TrainUs">
+      <h1 id="auth-title">Iniciar sessão</h1>
+      <p id="auth-config-note" class="auth-config-note" role="status">A carregar sessão…</p>
+      <button id="auth-retry" class="secondary" type="button" data-auth-action="retry" hidden>Tentar novamente</button>
+      <form id="auth-form" class="auth-form" hidden>
+        <label for="auth-email">E-mail<input id="auth-email" name="email" type="email" autocomplete="username" required></label>
+        <label for="auth-password">Palavra-passe<input id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="6"></label>
+        <fieldset id="auth-register-fields" class="auth-register-fields" disabled hidden>
+          <label for="auth-nick">Nick<input id="auth-nick" name="nick" autocomplete="nickname" maxlength="40" required></label>
+          <label for="auth-body-figure">Figura do corpo
+            <select id="auth-body-figure" name="bodyFigure" required>
+              <option value="">Escolhe uma figura</option>
+              <option value="MALE">Masculina</option>
+              <option value="FEMALE">Feminina</option>
+            </select>
+          </label>
+        </fieldset>
+        <p id="auth-error" class="auth-error" role="alert" hidden></p>
+        <div class="auth-actions">
+          <button id="auth-submit" class="primary" type="submit">Iniciar sessão</button>
+          <button id="auth-mode" class="secondary" type="button" data-auth-action="toggle">Criar conta</button>
+        </div>
+      </form>
+    </section>
+  </main>
+  <div id="app-shell" class="app-shell" hidden inert>
+    <header class="topbar">
+      <a class="brand" href="#treino" aria-label="TrainUs, abrir Treino">
+        <img src="./assets/icon-192.png" width="40" height="40" alt="">
+        <span>TrainUs</span>
+      </a>
+      <div class="account-area">
+        <span id="account-status" class="storage-label" role="status"><span class="storage-dot" aria-hidden="true"></span><span id="sync-label">A sincronizar…</span></span>
+        <a class="account-action" href="#perfil" data-route="perfil">
+          <span class="account-icon" data-icon="profile" aria-hidden="true"></span><span>Perfil</span>
+        </a>
+        <a class="account-action" href="#definicoes" data-route="definicoes">
+          <span class="account-icon" data-icon="settings" aria-hidden="true"></span><span>Definições</span>
+        </a>
+      </div>
+    </header>
+
+    <aside class="sidebar" aria-label="Navegação principal">
+      <nav class="tabs desktop-tabs">
+        <a class="tab-link" href="#grupos" data-route="grupos">
+          <span class="nav-icon-wrap" data-icon="groups" aria-hidden="true"></span><span>Grupos</span>
+        </a>
+        <a class="tab-link" href="#amigos" data-route="amigos">
+          <span class="nav-icon-wrap" data-icon="friends" aria-hidden="true"></span><span>Amigos</span>
+        </a>
+        <a class="tab-link" href="#historico" data-route="historico">
+          <span class="nav-icon-wrap" data-icon="history" aria-hidden="true"></span><span>Histórico</span>
+        </a>
+        <a class="tab-link tab-workout" href="#treino" data-route="treino">
+          <span class="nav-icon-wrap" data-icon="workout" aria-hidden="true"></span><span>Treino</span>
+        </a>
+        <a class="tab-link" href="#corpo" data-route="corpo">
+          <span class="nav-icon-wrap" data-icon="body" aria-hidden="true"></span><span>Corpo</span>
+        </a>
+      </nav>
+    </aside>
+
+    <main id="view" class="view" tabindex="-1"></main>
+
+    <nav class="tabs mobile-tabs" aria-label="Navegação principal">
+      <a class="tab-link" href="#grupos" data-route="grupos">
+        <span class="nav-icon-wrap" data-icon="groups" aria-hidden="true"></span><span>Grupos</span>
+      </a>
+      <a class="tab-link" href="#historico" data-route="historico">
+        <span class="nav-icon-wrap" data-icon="history" aria-hidden="true"></span><span>Histórico</span>
+      </a>
+      <a class="tab-link tab-workout" href="#treino" data-route="treino">
+        <span class="nav-icon-wrap" data-icon="workout" aria-hidden="true"></span><span>Treino</span>
+      </a>
+      <a class="tab-link" href="#corpo" data-route="corpo">
+        <span class="nav-icon-wrap" data-icon="body" aria-hidden="true"></span><span>Corpo</span>
+      </a>
+      <a class="tab-link" href="#amigos" data-route="amigos">
+        <span class="nav-icon-wrap" data-icon="friends" aria-hidden="true"></span><span>Amigos</span>
+      </a>
+    </nav>
+
+    <p id="status" class="notice" role="status" aria-live="polite" hidden></p>
+  </div>
+  <noscript>Ativa o JavaScript para registares o teu treino.</noscript>
+</body>
+</html>

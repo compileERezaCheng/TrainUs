@@ -19,7 +19,6 @@ data class GroupSummary(
     val photoPath: String? = null,
     val photoGeneration: String? = null,
     val adminIds: List<String> = emptyList(),
-    val inviteCode: String? = null,
 ) {
     fun isAdmin(uid: String): Boolean = uid == ownerUid || uid in adminIds
 }
@@ -36,7 +35,7 @@ data class GroupMessage(
 
 internal object GroupInviteCode {
     const val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    const val length = 5
+    const val length = 24
 
     fun parse(input: String): String? = input.trim().uppercase(java.util.Locale.ROOT)
         .takeIf { it.length == length && it.all(alphabet::contains) }

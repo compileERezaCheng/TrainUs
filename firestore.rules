@@ -7,10 +7,62 @@ service cloud.firestore {
       let days = exists(config) ? get(config).data.get('retentionDays', 7) : 7;
       return days is int && days >= 1 && days <= 365 ? days : 7;
     }
+    function chatCutoff() {
+      return request.time.date() - duration.value(chatRetentionDays() - 1, 'd');
+    }
     match /appConfig/chat {
       allow get: if signedIn();
     }
     function isSelf(uid) { return signedIn() && request.auth.uid == uid; }
+    match /webAccounts/{uid} {
+      allow get: if isSelf(uid);
+      allow create, update: if isSelf(uid) &&
+        request.resource.data.keys().hasOnly(['bodyFigure']) &&
+        request.resource.data.bodyFigure in ['MALE', 'FEMALE'];
+
+      match /workouts/{workoutId} {
+        allow read: if isSelf(uid);
+        function validWorkoutDate(value) {
+          return value is string && value.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z');
+        }
+        function validExercise(value) {
+          return value.matches('bench-press|squat|row|curl|triceps-extension|shoulder-press|crunch|shrug|wrist-curl|hip-thrust|romanian-deadlift|calf-raise|leg-press|chest-press|lat-pulldown|leg-curl|cable-pushdown|face-pull|lumbar-extension|leg-extension');
+        }
+        function validSet(row) {
+          let repetitions = row.repetitions;
+          let weight = row.weightKg;
+          return row.keys().hasOnly(['id', 'exerciseId', 'weightKg', 'repetitions']) &&
+            row.id.matches('[a-zA-Z0-9_-]{1,128}') && validExercise(row.exerciseId) &&
+            weight >= 0 && weight <= 1000000 && repetitions is int && repetitions > 0 && repetitions <= 2147483647;
+        }
+        function validSets(sets) {
+          let count = sets.size();
+          // Rules have no iteration over a list's elements.
+          return sets is list && count > 0 && count <= 12 &&
+            (count <= 0 || validSet(sets[0])) &&
+            (count <= 1 || validSet(sets[1])) &&
+            (count <= 2 || validSet(sets[2])) &&
+            (count <= 3 || validSet(sets[3])) &&
+            (count <= 4 || validSet(sets[4])) &&
+            (count <= 5 || validSet(sets[5])) &&
+            (count <= 6 || validSet(sets[6])) &&
+            (count <= 7 || validSet(sets[7])) &&
+            (count <= 8 || validSet(sets[8])) &&
+            (count <= 9 || validSet(sets[9])) &&
+            (count <= 10 || validSet(sets[10])) &&
+            (count <= 11 || validSet(sets[11]));
+        }
+        function validWorkout() {
+          return workoutId.size() <= 128 && workoutId.matches('[a-zA-Z0-9_-]+') &&
+          request.resource.data.keys().hasOnly(['startedAt', 'completedAt', 'exerciseId', 'sets']) &&
+          validWorkoutDate(request.resource.data.startedAt) && validWorkoutDate(request.resource.data.completedAt) &&
+          validExercise(request.resource.data.exerciseId) && validSets(request.resource.data.sets);
+        }
+        allow create: if isSelf(uid) && validWorkout();
+        allow update: if isSelf(uid) && validWorkout() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sets']);
+      }
+    }
     function membership(uid) { return /databases/$(database)/documents/memberships/$(uid); }
     function profile(uid) { return /databases/$(database)/documents/profiles/$(uid); }
     function profileDirectory(uid) { return /databases/$(database)/documents/profileDirectory/$(uid); }
@@ -51,16 +103,36 @@ service cloud.firestore {
       return data.keys().hasOnly(['nick', 'searchNick', 'bodyPublic', 'photoGeneration']) &&
         validText(data.nick, 40) && data.nick == account.nick && data.searchNick == data.nick.lower() &&
         data.bodyPublic is bool &&
-        data.photoGeneration == (data.bodyPublic ? account.get('photoGeneration', null) : null);
+        data.get('photoGeneration', null) == null;
     }
     match /profileDirectory/{uid} {
       allow get: if signedIn();
       allow list: if signedIn() && request.query.limit <= 20;
       allow create, update: if isSelf(uid) && validDirectoryEntry(uid);
     }
+    match /pushDevices/{deviceId} {
+      function ownSlot() {
+        let uid = request.auth.uid;
+        return deviceId in [uid + ':0', uid + ':1', uid + ':2', uid + ':3', uid + ':4'];
+      }
+      function validDevice() {
+        let data = request.resource.data;
+        return data.keys().hasOnly(['uid', 'fid', 'friendRequests', 'groupMessages', 'installationId']) &&
+          data.uid == request.auth.uid && data.fid.matches('[A-Za-z0-9_-]{22}') &&
+          data.friendRequests is bool && data.groupMessages is bool;
+      }
+      allow get: if signedIn() && ownSlot();
+      allow create, update: if signedIn() && ownSlot() && validDevice() &&
+        request.resource.data.installationId.matches('[0-9a-f]{32}');
+      // Existing installations can refresh their own binding until they migrate.
+      allow update: if signedIn() && deviceId.matches('[0-9a-f]{32}') && isSelf(resource.data.uid) &&
+        validDevice() && !('installationId' in request.resource.data);
+      allow delete: if signedIn() && (ownSlot() || isSelf(resource.data.uid));
+    }
     match /friendships/{id} {
       allow read, delete: if signedIn() && request.auth.uid in resource.data.uids;
-      allow create: if signedIn() && request.resource.data.keys().hasOnly(['fromUid', 'toUid', 'uids', 'accepted']) &&
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['fromUid', 'toUid', 'uids', 'accepted', 'createdAt']) &&
+        request.resource.data.get('createdAt', request.time) == request.time &&
         request.resource.data.fromUid == request.auth.uid && request.resource.data.toUid is string &&
         request.resource.data.toUid != request.auth.uid &&
         id == request.auth.uid + ':' + request.resource.data.toUid &&
@@ -89,9 +161,7 @@ service cloud.firestore {
       return validText(value, 40) && value.matches('[^\\s\\p{Z}\\x{001C}-\\x{001F}\\x{0085}\\x{200B}\\x{FEFF}]+');
     }
     function validGroupId(id) { return id is string && id.matches('[A-Za-z0-9]{20}'); }
-    function validShortCode(token) { return token is string && token.matches('[A-HJ-NP-Z2-9]{5}'); }
-    function validLegacyToken(token) { return token is string && token.matches('[a-f0-9]{48}'); }
-    function validToken(token) { return validShortCode(token) || validLegacyToken(token); }
+    function validToken(token) { return token is string && token.matches('[A-HJ-NP-Z2-9]{24}'); }
     function validVersion(version) { return version is string && version.matches('[a-f0-9-]{36}'); }
     function validAvatar(data) {
       return data.keys().hasOnly(['generation', 'image']) && validVersion(data.generation) &&
@@ -118,7 +188,7 @@ service cloud.firestore {
       allow update: if isSelf(uid) && validProfileEdit(uid);
     }
     match /avatars/{uid} {
-      allow get: if canReadProfile(uid) || (signedIn() && publicBody(uid));
+      allow get: if canReadProfile(uid);
       allow create, update: if isSelf(uid) && validAvatar(request.resource.data) &&
         getAfter(profile(uid)).data.photoGeneration == request.resource.data.generation &&
         (!exists(profile(uid)) ||
@@ -167,23 +237,28 @@ service cloud.firestore {
     function beforeInviteExpires(data) {
       return request.time < data.createdAt + duration.value(7, 'd');
     }
+    function activeInvitation(id) {
+      return /databases/$(database)/documents/groups/$(id)/assets/invitation;
+    }
     function matchesInvite(token, id) {
       let data = get(invite(token)).data;
-      return data.groupId == id && beforeInviteExpires(data) &&
-        (validLegacyToken(token) || (validShortCode(token) && get(group(id)).data.get('inviteCode', null) == token));
+      return validToken(token) && data.groupId == id && beforeInviteExpires(data) &&
+        get(activeInvitation(id)).data.code == token;
     }
     match /groupInviteLinks/{token} {
-      allow get: if signedIn() && ((validShortCode(token) && (resource == null || isMember(resource.data.groupId))) ||
-        (beforeInviteExpires(resource.data) && get(group(resource.data.groupId)).data.memberIds.size() > 0));
+      allow get: if signedIn() && validToken(token) && (resource == null ||
+        (get(activeInvitation(resource.data.groupId)).data.code == token &&
+         (isGroupAdmin(resource.data.groupId, get(group(resource.data.groupId)).data) ||
+          (beforeInviteExpires(resource.data) && get(group(resource.data.groupId)).data.memberIds.size() > 0))));
       allow create: if signedIn() && validToken(token) &&
         request.resource.data.keys().hasOnly(['groupId', 'name', 'createdAt']) &&
         validGroupId(request.resource.data.groupId) && request.resource.data.createdAt == request.time &&
         isGroupAdmin(request.resource.data.groupId, get(group(request.resource.data.groupId)).data) &&
         request.resource.data.name == get(group(request.resource.data.groupId)).data.name &&
-        (validLegacyToken(token) || getAfter(group(request.resource.data.groupId)).data.inviteCode == token);
-      allow update: if signedIn() && validShortCode(token) &&
+        getAfter(activeInvitation(request.resource.data.groupId)).data.code == token;
+      allow update: if signedIn() && validToken(token) && beforeInviteExpires(resource.data) &&
         isGroupAdmin(resource.data.groupId, get(group(resource.data.groupId)).data) &&
-        get(group(resource.data.groupId)).data.inviteCode == token &&
+        get(activeInvitation(resource.data.groupId)).data.code == token &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']) &&
         request.resource.data.name == getAfter(group(resource.data.groupId)).data.name;
     }
@@ -206,14 +281,6 @@ service cloud.firestore {
         validText(data.name, 60) &&
         (data.get('photoGeneration', null) == resource.data.get('photoGeneration', null) ||
           avatarChanged(groupAvatar(id), data.photoGeneration));
-    }
-    function validCodeSelection(id) {
-      let code = request.resource.data.inviteCode;
-      let old = resource.data.get('inviteCode', null);
-      let selected = getAfter(invite(code)).data;
-      return isGroupAdmin(id, resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inviteCode']) &&
-        validShortCode(code) && selected.groupId == id && selected.createdAt == request.time &&
-        !exists(invite(code)) && (old == null || !beforeInviteExpires(get(invite(old)).data));
     }
     function validJoin(id) {
       let uid = request.auth.uid;
@@ -261,13 +328,25 @@ service cloud.firestore {
         removed[0] != resource.data.ownerUid && removed[0] != request.auth.uid &&
         data.memberIds == resource.data.memberIds.removeAll(removed) &&
         data.get('adminIds', []) == resource.data.get('adminIds', []).removeAll(removed) &&
-        kickedMembership(id, removed[0]);
+        !existsAfter(activeInvitation(id)) && kickedMembership(id, removed[0]);
     }
     match /groups/{groupId} {
       allow get: if isMember(groupId);
       allow create: if signedIn() && validGroupCreate(groupId);
       allow update: if signedIn() && (validGroupEdit(groupId) || validJoin(groupId) || validLeave(groupId) ||
-        validCodeSelection(groupId) || validPromotion(groupId) || validKick(groupId));
+        validPromotion(groupId) || validKick(groupId));
+
+      match /assets/invitation {
+        function canManageInvitation() {
+          return signedIn() && isGroupAdmin(groupId, get(group(groupId)).data);
+        }
+        allow get, delete: if canManageInvitation();
+        allow create, update: if canManageInvitation() &&
+          request.resource.data.keys().hasOnly(['code']) && validToken(request.resource.data.code) &&
+          !exists(invite(request.resource.data.code)) &&
+          getAfter(invite(request.resource.data.code)).data.groupId == groupId &&
+          getAfter(invite(request.resource.data.code)).data.createdAt == request.time;
+      }
 
       match /assets/avatar {
         allow get: if isMember(groupId);
@@ -277,9 +356,10 @@ service cloud.firestore {
           get(group(groupId)).data.get('photoGeneration', null) != request.resource.data.generation;
       }
       match /messages/{messageId} {
-        allow read: if isMember(groupId);
+        allow get: if isMember(groupId) && (resource == null || resource.data.createdAt >= chatCutoff());
+        allow list: if isMember(groupId) && resource.data.createdAt >= chatCutoff() && request.query.limit <= 50;
         allow delete: if isMember(groupId) &&
-          (resource == null || resource.data.createdAt < request.time.date() - duration.value(chatRetentionDays() - 1, 'd'));
+          (resource == null || resource.data.createdAt < chatCutoff());
         allow create: if isMember(groupId) &&
           request.resource.data.keys().hasOnly(['authorUid', 'authorNick', 'text', 'createdAt']) &&
           request.resource.data.authorUid == request.auth.uid &&

@@ -5,6 +5,7 @@
     "node": "22"
   },
   "scripts": {
+    "start:push": "node push-worker.js",
     "test": "firebase --config ../firebase.json emulators:exec --project demo-trainus --only auth,firestore \"node --test test/*.test.js\""
   },
   "dependencies": {

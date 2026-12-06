@@ -12,8 +12,12 @@
 local.properties
 /functions/node_modules
 /functions/*-debug.log
+/*-debug.log
+/*-firebase-adminsdk-*.json
+/train-us-beta-*.json
 /.firebase
 /CONTEXTO_CONTINUACAO.md
 /APKs/
 *.apk
 *.aab
+/web/CONTEXTO_CONTINUACAO.md

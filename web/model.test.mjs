@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { CATALOG, calculateRankings, parseRepetitions, parseWeight, rankFor, tryPersist, workoutStorageKey } from "./model.mjs";
+
+assert.equal(CATALOG.length, 20);
+assert.equal(parseWeight("0"), 0);
+assert.equal(parseWeight("12,5"), 12.5);
+assert.equal(parseWeight("12.5"), 12.5);
+assert.equal(parseWeight("-1"), null);
+assert.equal(parseWeight("Infinity"), null);
+assert.equal(parseRepetitions("1"), 1);
+assert.equal(parseRepetitions("10"), 10);
+assert.equal(parseRepetitions("0"), null);
+assert.equal(parseRepetitions("1,5"), null);
+assert.equal(parseRepetitions("1.5"), null);
+assert.equal(rankFor(0, 0).id, "NONE");
+assert.equal(rankFor(39, 1).id, "BRONZE");
+assert.equal(rankFor(40, 1).id, "SILVER");
+assert.equal(rankFor(80, 1).id, "GOLD");
+assert.equal(rankFor(130, 1).id, "PLATINUM");
+assert.equal(rankFor(200, 1).id, "DIAMOND");
+assert.equal(workoutStorageKey(null), "trainus.phase1.v1");
+assert.notEqual(workoutStorageKey("account-a"), workoutStorageKey("account-b"));
+assert.equal(workoutStorageKey("account/a"), "trainus.phase1.uid.account%2Fa");
+const savedWorkspaces = new Map([
+  [workoutStorageKey(null), JSON.stringify({ owner: "guest" })],
+  [workoutStorageKey("account-a"), JSON.stringify({ owner: "account-a" })],
+  [workoutStorageKey("account-b"), JSON.stringify({ owner: "account-b" })],
+]);
+assert.equal(JSON.parse(savedWorkspaces.get(workoutStorageKey(null))).owner, "guest");
+assert.equal(JSON.parse(savedWorkspaces.get(workoutStorageKey("account-a"))).owner, "account-a");
+assert.equal(JSON.parse(savedWorkspaces.get(workoutStorageKey("account-b"))).owner, "account-b");
+const ranks = calculateRankings([{ id: "finished", completedAt: "2026-12-02T10:00:00Z", sets: [{ exerciseId: "bench-press", weightKg: 20, repetitions: 3 }] }]);
+assert.equal(ranks.CHEST.points, 43);
+assert.equal(ranks.CHEST.rank.name, "Prata");
+assert.equal(ranks.TRICEPS.series, 0);
+const original = JSON.stringify({ version: 1, history: [] });
+const storage = { value: original, setItem() { throw new Error("quota exceeded"); } };
+assert.equal(tryPersist(storage, "trainus", { version: 1, history: ["new"] }), false);
+assert.equal(storage.value, original);
+console.log("TrainUs model checks passed.");

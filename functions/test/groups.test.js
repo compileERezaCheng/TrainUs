@@ -17,6 +17,8 @@ const profile = (account, uid = account.uid) => doc(account.db, "profiles", uid)
 const membership = (account, uid = account.uid) => doc(account.db, "memberships", uid);
 const group = (account, id) => doc(account.db, "groups", id);
 const invite = (account, token) => doc(account.db, "groupInviteLinks", token);
+const activeInvitation = (account, id) => doc(account.db, "groups", id, "assets", "invitation");
+const newCode = () => [...randomBytes(24)].map(byte => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[byte % 32]).join("");
 const idsOf = (snapshot) => snapshot.get("groupIds") ?? [];
 const membershipData = (groupIds, changedGroupId, inviteToken = null) => ({ groupIds, changedGroupId, inviteToken });
 
@@ -45,10 +47,11 @@ async function createGroup(owner, name, missingProfileNick = null) {
 }
 
 async function share(account, groupId) {
-  const token = randomBytes(24).toString("hex");
+  const token = newCode();
   await runTransaction(account.db, async (transaction) => {
     const name = (await transaction.get(group(account, groupId))).get("name");
     transaction.set(invite(account, token), { groupId, name, createdAt: serverTimestamp() });
+    transaction.set(activeInvitation(account, groupId), { code: token });
   });
   return token;
 }
@@ -176,15 +179,15 @@ test("delegates group administration and protects the owner during removals", as
     batch.update(membership(actor, target.uid), {
       groupIds: arrayRemove(id), changedGroupId: id, inviteToken: null,
     });
+    batch.delete(activeInvitation(actor, id));
     return batch.commit();
   }
 
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const code = [...randomBytes(5)].map(byte => alphabet[byte % alphabet.length]).join("");
+  const code = newCode();
   function setCode(actor) {
     const batch = writeBatch(actor.db);
     batch.set(invite(actor, code), { groupId: id, name: "Group", createdAt: serverTimestamp() });
-    batch.update(group(actor, id), { inviteCode: code });
+    batch.set(activeInvitation(actor, id), { code });
     return batch.commit();
   }
 
@@ -194,6 +197,8 @@ test("delegates group administration and protects the owner during removals", as
   await assert.rejects(setCode(member), denied);
   await updateDoc(group(owner, id), { adminIds: arrayUnion(admin.uid) });
   await setCode(admin);
+  await assert.rejects(getDocFromServer(invite(outsider, token)), denied);
+  await assert.rejects(getDocFromServer(activeInvitation(member, id)), denied);
 
   const generation = randomUUID();
   const save = writeBatch(admin.db);
@@ -218,7 +223,8 @@ test("delegates group administration and protects the owner during removals", as
   await assert.rejects(getDocFromServer(group(member, id)), denied);
   assert.deepEqual((await getDocFromServer(group(owner, id))).get("adminIds"), [admin.uid]);
 
-  await join(member, code);
+  await assert.rejects(join(member, code), denied);
+  await join(member, await share(admin, id));
   await assert.rejects(updateDoc(group(member, id), { name: "Rejoined" }), denied);
   await leave(owner, id);
   const transferred = await getDocFromServer(group(admin, id));
@@ -246,12 +252,12 @@ test("keeps ranks private by default and supports discovery, friendship and publ
   const friend = await account(t, "Friend");
   const outsider = await account(t, "Outsider");
   const id = await createGroup(owner, "Training friends");
-  const code = "K7V9P";
+  const code = newCode();
   const codeData = { groupId: id, name: "Training friends", createdAt: serverTimestamp() };
   await assert.rejects(setDoc(invite(owner, code), codeData), denied);
   const shareCode = writeBatch(owner.db);
   shareCode.set(invite(owner, code), codeData);
-  shareCode.update(group(owner, id), { inviteCode: code });
+  shareCode.set(activeInvitation(owner, id), { code });
   await shareCode.commit();
   assert.equal(await join(friend, code), id);
 
@@ -298,6 +304,13 @@ test("keeps ranks private by default and supports discovery, friendship and publ
   await assert.rejects(getDocFromServer(ranks(outsider)), denied);
   await updateDoc(listing(owner), { bodyPublic: true });
   assert.deepEqual((await getDocFromServer(ranks(outsider))).data(), summary);
+  const avatar = doc(owner.db, "avatars", owner.uid);
+  const generation = randomUUID();
+  const save = writeBatch(owner.db);
+  save.update(profile(owner), { photoGeneration: generation });
+  save.set(avatar, { generation, image });
+  await save.commit();
+  await assert.rejects(getDocFromServer(doc(outsider.db, avatar.path)), denied);
   await updateDoc(listing(owner), { bodyPublic: false });
   await assert.rejects(getDocFromServer(ranks(outsider)), denied);
 });
@@ -334,6 +347,12 @@ test("cleans expired chat days while protecting recent messages and other groups
   const expired = doc(guest.db, ...messages, expiredId);
   const recent = doc(guest.db, ...messages, recentId);
   const today = doc(guest.db, ...messages, todayId);
+  const list = collection(guest.db, ...messages);
+  await assert.rejects(getDocFromServer(expired), denied);
+  await assert.rejects(getDocsFromServer(query(list, limit(50))), denied);
+  assert.equal((await getDocsFromServer(query(list,
+    where("createdAt", ">=", Timestamp.fromMillis(midnight - 6 * day)), orderBy("createdAt", "desc"), limit(50),
+  ))).size, 2);
   await assert.rejects(deleteDoc(doc(outsider.db, ...messages, expiredId)), denied);
   await assert.rejects(deleteDoc(recent), denied);
   await deleteDoc(expired);

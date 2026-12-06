@@ -36,7 +36,9 @@
     <string name="compare_bodies">Compare bodies</string>
     <string name="invite_code_label">Invite code</string>
     <string name="open_invite_code">Join with a code</string>
-    <string name="invite_code_invalid">Enter the 5-character group code.</string>
+    <string name="invite_code_invalid">Enter the 24-character group code.</string>
+    <string name="generate_invite_code">Generate code</string>
+    <string name="revoke_invite_code">Revoke code</string>
     <string name="copy_invite_code">Copy code</string>
     <string name="share_invite_code">Share code</string>
     <string name="invite_code_copied">Code copied.</string>
@@ -228,4 +230,20 @@
     <string name="collapsed">Collapsed</string>
     <string name="workout_storage_error">Could not access your workouts.</string>
     <string name="retry">Try again</string>
+    <string name="notification_settings_title">Notifications</string>
+    <string name="notification_friend_requests">Friend requests</string>
+    <string name="notification_group_messages">Group messages</string>
+    <string name="notification_workout_reminder">Workout reminder</string>
+    <string name="notification_reminder_time">Reminder time</string>
+    <string name="notification_permission_denied">Notifications are disabled in Android settings.</string>
+    <string name="notification_channel_friends">Friend requests</string>
+    <string name="notification_channel_groups">Group messages</string>
+    <string name="notification_channel_reminder">Workout reminder</string>
+    <string name="notification_friend_title">Friend request</string>
+    <string name="notification_friend_text">You have a new friend request.</string>
+    <string name="notification_group_title">Group message</string>
+    <string name="notification_group_text">There is a new message in %1$s.</string>
+    <string name="notification_reminder_title">Time to train</string>
+    <string name="notification_reminder_text">Open TrainUs and start your workout.</string>
+    <string name="notification_private_text">New TrainUs notification.</string>
 </resources>

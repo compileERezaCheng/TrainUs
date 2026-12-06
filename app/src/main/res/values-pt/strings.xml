@@ -36,7 +36,9 @@
     <string name="compare_bodies">Comparar corpos</string>
     <string name="invite_code_label">Código de convite</string>
     <string name="open_invite_code">Entrar por código</string>
-    <string name="invite_code_invalid">Introduz o código de 5 caracteres do grupo.</string>
+    <string name="invite_code_invalid">Introduz o código de 24 caracteres do grupo.</string>
+    <string name="generate_invite_code">Gerar código</string>
+    <string name="revoke_invite_code">Revogar código</string>
     <string name="copy_invite_code">Copiar código</string>
     <string name="share_invite_code">Partilhar código</string>
     <string name="invite_code_copied">Código copiado.</string>
@@ -228,4 +230,20 @@
     <string name="collapsed">Recolhido</string>
     <string name="workout_storage_error">Não foi possível aceder aos treinos.</string>
     <string name="retry">Tentar novamente</string>
+    <string name="notification_settings_title">Notificações</string>
+    <string name="notification_friend_requests">Pedidos de amizade</string>
+    <string name="notification_group_messages">Mensagens de grupo</string>
+    <string name="notification_workout_reminder">Lembrete de treino</string>
+    <string name="notification_reminder_time">Hora do lembrete</string>
+    <string name="notification_permission_denied">As notificações estão desativadas nas definições do Android.</string>
+    <string name="notification_channel_friends">Pedidos de amizade</string>
+    <string name="notification_channel_groups">Mensagens de grupo</string>
+    <string name="notification_channel_reminder">Lembrete de treino</string>
+    <string name="notification_friend_title">Pedido de amizade</string>
+    <string name="notification_friend_text">Tens um novo pedido de amizade.</string>
+    <string name="notification_group_title">Mensagem de grupo</string>
+    <string name="notification_group_text">Há uma nova mensagem em %1$s.</string>
+    <string name="notification_reminder_title">Hora de treinar</string>
+    <string name="notification_reminder_text">Abre o TrainUs e começa o teu treino.</string>
+    <string name="notification_private_text">Nova notificação TrainUs.</string>
 </resources>

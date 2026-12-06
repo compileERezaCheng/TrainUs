@@ -177,8 +177,7 @@ internal class FirebaseSocialRepository(
                 transaction.set(db.document("avatars/${ref.id}"), avatar)
             }
             transaction.set(ref, updates, SetOptions.merge())
-            val generation = updates["photoGeneration"] as? String ?: saved.getString("photoGeneration")
-            transaction.set(listing, directoryData(nick, publicBody, generation))
+            transaction.set(listing, directoryData(nick, publicBody))
         }.awaitResult()
     }
 
@@ -188,7 +187,7 @@ internal class FirebaseSocialRepository(
             val saved = transaction.get(profile(uid))
             val nick = saved.getString("nick") ?: return@runTransaction
             val current = transaction.get(listing)
-            val data = directoryData(nick, current.getBoolean("bodyPublic") == true, saved.getString("photoGeneration"))
+            val data = directoryData(nick, current.getBoolean("bodyPublic") == true)
             if (current.data != data) transaction.set(listing, data)
         }.awaitResult()
     }
@@ -198,7 +197,7 @@ internal class FirebaseSocialRepository(
         db.runTransaction { transaction ->
             val account = transaction.get(profile(uid))
             val nick = account.getString("nick") ?: throw SocialOperationException(R.string.complete_profile)
-            transaction.set(directory(uid), directoryData(nick, value, account.getString("photoGeneration")))
+            transaction.set(directory(uid), directoryData(nick, value))
         }.awaitResult()
     }
 
@@ -250,10 +249,6 @@ internal class FirebaseSocialRepository(
             val code = try {
                 db.runTransaction<String?> { transaction ->
                     val current = transaction.get(groupRef)
-                    val existing = current.getString("inviteCode")
-                    if (existing != null && isActiveInvite(transaction.get(invite(existing)))) {
-                        return@runTransaction existing
-                    }
                     if (!current.toGroup().isAdmin(uid)) return@runTransaction null
                     val inviteRef = invite(candidate)
                     if (transaction.get(inviteRef).exists()) return@runTransaction ""
@@ -262,7 +257,7 @@ internal class FirebaseSocialRepository(
                         "name" to checkNotNull(current.getString("name")),
                         "createdAt" to FieldValue.serverTimestamp(),
                     ))
-                    transaction.update(groupRef, "inviteCode", candidate)
+                    transaction.set(activeInvitation(groupId), mapOf("code" to candidate))
                     candidate
                 }.awaitResult()
             } catch (failure: FirebaseFirestoreException) {
@@ -272,6 +267,15 @@ internal class FirebaseSocialRepository(
             if (code != "") return code
         }
         throw SocialOperationException(R.string.invitation_failed)
+    }
+
+    suspend fun currentGroupInviteCode(groupId: String): String? {
+        val code = activeInvitation(groupId).get(Source.SERVER).awaitResult().getString("code") ?: return null
+        return code.takeIf { isActiveInvite(invite(it).get(Source.SERVER).awaitResult()) }
+    }
+
+    suspend fun revokeGroupInviteCode(groupId: String) {
+        activeInvitation(groupId).delete().awaitResult()
     }
 
     suspend fun previewGroupInviteCode(token: String): String = try {
@@ -377,6 +381,7 @@ internal class FirebaseSocialRepository(
         val fromUid = account().uid
         db.collection("friendships").document("$fromUid:$toUid").set(mapOf(
             "fromUid" to fromUid, "toUid" to toUid, "uids" to listOf(fromUid, toUid), "accepted" to false,
+            "createdAt" to FieldValue.serverTimestamp(),
         )).awaitResult()
     }
 
@@ -395,7 +400,9 @@ internal class FirebaseSocialRepository(
         db.runTransaction { transaction ->
             val current = transaction.get(ref)
             if (!current.toGroup().isAdmin(uid)) throw SocialOperationException(R.string.group_admin_required)
-            val inviteRef = current.getString("inviteCode")?.let(::invite)
+            val inviteRef = if (name != current.getString("name")) {
+                transaction.get(activeInvitation(groupId)).getString("code")?.let(::invite)
+            } else null
             val updateInvite = inviteRef != null && name != current.getString("name") &&
                 isActiveInvite(transaction.get(inviteRef))
             val updates = mutableMapOf<String, Any>("name" to name)
@@ -438,6 +445,7 @@ internal class FirebaseSocialRepository(
             transaction.update(membership(memberUid), mapOf(
                 "groupIds" to FieldValue.arrayRemove(groupId), "changedGroupId" to groupId, "inviteToken" to null,
             ))
+            transaction.delete(activeInvitation(groupId))
         }.awaitResult()
     }
 
@@ -495,16 +503,6 @@ internal class FirebaseSocialRepository(
             .get().awaitResult().documents.mapNotNull { it.toMessage() }
     }
 
-    suspend fun deleteExpiredMessages(groupId: String, cutoff: Long) {
-        val expired = messages(groupId).whereLessThan("createdAt", Timestamp(Date(cutoff))).limit(100)
-        while (true) {
-            val page = expired.get(Source.SERVER).awaitResult()
-            if (page.isEmpty) return
-            db.runBatch { batch -> page.documents.forEach { batch.delete(it.reference) } }.awaitResult()
-            if (page.size() < 100) return
-        }
-    }
-
     private fun recentMessages(groupId: String, cutoff: Long) = messages(groupId)
         .whereGreaterThanOrEqualTo("createdAt", Timestamp(Date(cutoff)))
         .orderBy("createdAt", Query.Direction.DESCENDING)
@@ -529,6 +527,7 @@ internal class FirebaseSocialRepository(
     private fun group(id: String) = db.collection("groups").document(id)
     private fun messages(id: String) = group(id).collection("messages")
     private fun invite(token: String) = db.collection("groupInviteLinks").document(token)
+    private fun activeInvitation(id: String) = group(id).collection("assets").document("invitation")
     private fun bodyProfile(uid: String) = db.collection("bodyProfiles").document(uid)
 
     private fun ensureProfile(transaction: Transaction, uid: String, fallbackNick: String?) {
@@ -537,7 +536,7 @@ internal class FirebaseSocialRepository(
             val nick = fallbackNick?.takeIf(String::isNotBlank) ?: throw SocialOperationException(R.string.complete_profile)
             if (!isValidNick(nick)) throw SocialOperationException(R.string.nick_format)
             transaction.set(ref, mapOf("nick" to nick))
-            transaction.set(directory(uid), directoryData(nick, false, null))
+            transaction.set(directory(uid), directoryData(nick, false))
         }
     }
 
@@ -545,11 +544,10 @@ internal class FirebaseSocialRepository(
         if (ids.size >= 3) throw SocialOperationException(R.string.group_limit_reached)
     }
 
-    private fun directoryData(nick: String, bodyPublic: Boolean, generation: String?) = mapOf(
+    private fun directoryData(nick: String, bodyPublic: Boolean) = mapOf(
         "nick" to nick,
         "searchNick" to nick.lowercase(Locale.ROOT),
         "bodyPublic" to bodyPublic,
-        "photoGeneration" to generation.takeIf { bodyPublic },
     )
 
     private fun membershipData(ids: List<String>, changed: String, token: String? = null) =
@@ -585,7 +583,7 @@ internal class FirebaseSocialRepository(
         return GroupSummary(
             id, getString("name").orEmpty(), getString("ownerUid").orEmpty(),
             getString("timeZone") ?: "Europe/Lisbon", "groups/$id/assets/avatar".takeIf { generation != null }, generation,
-            adminIds = ids("adminIds"), inviteCode = getString("inviteCode"),
+            adminIds = ids("adminIds"),
         )
     }
 
