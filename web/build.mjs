@@ -86,12 +86,12 @@ await writeFile(path.join(outputDir, "firebase-config.mjs"),
   "export const authEmulatorUrl = " + JSON.stringify(env.TRAINUS_AUTH_EMULATOR_URL || null) + ";\n");
 await writeFile(path.join(outputDir, "body-regions.json"), JSON.stringify(bodyRegions));
 
-const artwork = (await readdir(androidAssets)).filter((name) =>
-  /^exercise_.+\.jpg$/i.test(name) || /^anatomy_.+\.png$/i.test(name));
-const artworkNames = new Set(artwork);
-assert.ok(CATALOG.every((exercise) => artworkNames.has(exercise.image)), "An exercise illustration is missing.");
-assert.ok(artwork.filter((name) => /^anatomy_.+\.png$/i.test(name)).length >= 4, "Both body figures must be present.");
-for (const name of artwork) await copyFile(path.join(androidAssets, name), path.join(outputDir, "assets", name));
+const anatomy = (await readdir(androidAssets)).filter((name) => /^anatomy_.+\.png$/i.test(name));
+assert.ok(anatomy.length >= 4, "Both body figures must be present.");
+for (const name of anatomy) await copyFile(path.join(androidAssets, name), path.join(outputDir, "assets", name));
+const exerciseImages = CATALOG.map((exercise) => exercise.image);
+for (const name of exerciseImages) await copyFile(path.join(webDir, "assets", name), path.join(outputDir, "assets", name));
+const artwork = [...anatomy, ...exerciseImages];
 
 const iconNames = ["workout", "history", "body", "settings", "groups", "friends", "profile", "ranks", "medal", "diamond", "platinum", "rank_empty"];
 const icons = {};

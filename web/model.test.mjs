@@ -1,7 +1,21 @@
 import assert from "node:assert/strict";
-import { CATALOG, calculateRankings, parseRepetitions, parseWeight, rankFor, tryPersist, workoutStorageKey } from "./model.mjs";
+import { CATALOG, EXERCISE_FILTERS, MUSCLES, calculateRankings, findExercises, lastSets, parseRepetitions, parseWeight, rankFor, tryPersist, workoutStorageKey } from "./model.mjs";
 
-assert.equal(CATALOG.length, 20);
+assert.equal(CATALOG.length, 55);
+assert.equal(new Set(CATALOG.map(({ id }) => id)).size, 55);
+const muscleIds = new Set(MUSCLES.map(({ id }) => id));
+for (const { id, primary, secondary } of CATALOG) {
+  assert.ok([primary, ...secondary].every((muscle) => muscleIds.has(muscle)), id);
+  assert.equal(EXERCISE_FILTERS.filter(({ muscles }) => muscles?.includes(primary)).length, 1, id);
+}
+assert.equal(findExercises("ALL").length, 55);
+assert.deepEqual(findExercises("ALL", "triceps CORDA").map(({ id }) => id),
+  ["rope-pushdown", "single-arm-rope-pushdown", "overhead-rope-extension"]);
+assert.equal(findExercises("BICEPS").length, 7);
+assert.ok(findExercises("MACHINES").every(({ machine }) => machine));
+const done = (...sets) => ({ sets: sets.map(([exerciseId, weightKg]) => ({ exerciseId, weightKg })) });
+assert.deepEqual(lastSets([done(["curl", 12]), done(["squat", 80], ["squat", 85]), done(["squat", 70])], "squat").map(({ weightKg }) => weightKg), [80, 85]);
+assert.deepEqual(lastSets([], "squat"), []);
 assert.equal(parseWeight("0"), 0);
 assert.equal(parseWeight("12,5"), 12.5);
 assert.equal(parseWeight("12.5"), 12.5);

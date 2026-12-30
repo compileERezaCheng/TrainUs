@@ -10,26 +10,74 @@ export const MUSCLES = [
 ];
 
 export const CATALOG = [
-  { id: "bench-press", name: "Supino", image: "exercise_bench_press.jpg", primary: "CHEST", secondary: ["TRICEPS", "SHOULDERS"], machine: false },
-  { id: "squat", name: "Agachamento", image: "exercise_squat.jpg", primary: "QUADRICEPS", secondary: ["GLUTES"], machine: false },
-  { id: "row", name: "Remada", image: "exercise_row.jpg", primary: "UPPER_BACK", secondary: ["LATS", "BICEPS"], machine: false },
-  { id: "curl", name: "Curl de bíceps", image: "exercise_curl.jpg", primary: "BICEPS", secondary: [], machine: false },
-  { id: "triceps-extension", name: "Extensão de tríceps", image: "exercise_triceps_extension.jpg", primary: "TRICEPS", secondary: [], machine: false },
-  { id: "shoulder-press", name: "Press de ombros", image: "exercise_shoulder_press.jpg", primary: "SHOULDERS", secondary: ["TRICEPS"], machine: false },
-  { id: "crunch", name: "Abdominal", image: "exercise_crunch.jpg", primary: "ABS", secondary: [], machine: false },
-  { id: "shrug", name: "Encolhimento com halteres", image: "exercise_shrug.jpg", primary: "TRAPS", secondary: [], machine: false },
-  { id: "wrist-curl", name: "Flexão de punhos com halteres", image: "exercise_wrist_curl.jpg", primary: "FOREARMS", secondary: [], machine: false },
-  { id: "hip-thrust", name: "Elevação pélvica com barra", image: "exercise_hip_thrust.jpg", primary: "GLUTES", secondary: ["HAMSTRINGS"], machine: false },
-  { id: "romanian-deadlift", name: "Peso morto romeno", image: "exercise_romanian_deadlift.jpg", primary: "HAMSTRINGS", secondary: ["GLUTES", "LOWER_BACK"], machine: false },
-  { id: "calf-raise", name: "Elevação de gémeos em pé", image: "exercise_calf_raise.jpg", primary: "CALVES", secondary: [], machine: false },
-  { id: "leg-press", name: "Leg press", image: "exercise_leg_press.jpg", primary: "QUADRICEPS", secondary: ["GLUTES"], machine: true },
-  { id: "chest-press", name: "Press de peito na máquina", image: "exercise_chest_press.jpg", primary: "CHEST", secondary: ["TRICEPS", "SHOULDERS"], machine: true },
-  { id: "lat-pulldown", name: "Puxada na polia alta", image: "exercise_lat_pulldown.jpg", primary: "LATS", secondary: ["BICEPS", "UPPER_BACK"], machine: true },
-  { id: "leg-curl", name: "Flexão de pernas na máquina", image: "exercise_leg_curl.jpg", primary: "HAMSTRINGS", secondary: ["CALVES"], machine: true },
-  { id: "cable-pushdown", name: "Extensão de tríceps na polia", image: "exercise_cable_pushdown.jpg", primary: "TRICEPS", secondary: [], machine: true },
-  { id: "face-pull", name: "Face pull com corda", image: "exercise_face_pull.jpg", primary: "SHOULDERS", secondary: ["UPPER_BACK", "TRAPS"], machine: true },
-  { id: "lumbar-extension", name: "Extensão lombar na máquina", image: "exercise_lumbar_extension.jpg", primary: "LOWER_BACK", secondary: [], machine: true },
-  { id: "leg-extension", name: "Extensão de pernas na máquina", image: "exercise_leg_extension.jpg", primary: "QUADRICEPS", secondary: [], machine: true },
+  { id: "bench-press", name: "Supino", primary: "CHEST", secondary: ["TRICEPS", "SHOULDERS"], machine: false },
+  { id: "squat", name: "Agachamento", primary: "QUADRICEPS", secondary: ["GLUTES"], machine: false },
+  { id: "row", name: "Remada", primary: "UPPER_BACK", secondary: ["LATS", "BICEPS"], machine: false },
+  { id: "curl", name: "Curl de bíceps", primary: "BICEPS", secondary: [], machine: false },
+  { id: "triceps-extension", name: "Extensão de tríceps", primary: "TRICEPS", secondary: [], machine: false },
+  { id: "shoulder-press", name: "Press de ombros", primary: "SHOULDERS", secondary: ["TRICEPS"], machine: false },
+  { id: "crunch", name: "Abdominal", primary: "ABS", secondary: [], machine: false },
+  { id: "shrug", name: "Encolhimento com halteres", primary: "TRAPS", secondary: [], machine: false },
+  { id: "wrist-curl", name: "Flexão de punhos com halteres", primary: "FOREARMS", secondary: [], machine: false },
+  { id: "hip-thrust", name: "Elevação pélvica com barra", primary: "GLUTES", secondary: ["HAMSTRINGS"], machine: false },
+  { id: "romanian-deadlift", name: "Peso morto romeno", primary: "HAMSTRINGS", secondary: ["GLUTES", "LOWER_BACK"], machine: false },
+  { id: "calf-raise", name: "Elevação de gémeos em pé", primary: "CALVES", secondary: [], machine: false },
+  { id: "leg-press", name: "Leg press", primary: "QUADRICEPS", secondary: ["GLUTES"], machine: true },
+  { id: "chest-press", name: "Press de peito na máquina", primary: "CHEST", secondary: ["TRICEPS", "SHOULDERS"], machine: true },
+  { id: "lat-pulldown", name: "Puxada na polia alta", primary: "LATS", secondary: ["BICEPS", "UPPER_BACK"], machine: true },
+  { id: "leg-curl", name: "Flexão de pernas na máquina", primary: "HAMSTRINGS", secondary: ["CALVES"], machine: true },
+  { id: "cable-pushdown", name: "Tríceps na polia com barra", primary: "TRICEPS", secondary: [], machine: true },
+  { id: "face-pull", name: "Face pull com corda", primary: "SHOULDERS", secondary: ["UPPER_BACK", "TRAPS"], machine: true },
+  { id: "lumbar-extension", name: "Extensão lombar na máquina", primary: "LOWER_BACK", secondary: [], machine: true },
+  { id: "leg-extension", name: "Extensão de pernas na máquina", primary: "QUADRICEPS", secondary: [], machine: true },
+  { id: "barbell-curl", name: "Curl com barra", primary: "BICEPS", secondary: ["FOREARMS"], machine: false },
+  { id: "hammer-curl", name: "Curl martelo", primary: "BICEPS", secondary: ["FOREARMS"], machine: false },
+  { id: "concentration-curl", name: "Curl concentrado", primary: "BICEPS", secondary: [], machine: false },
+  { id: "preacher-curl", name: "Curl Scott", primary: "BICEPS", secondary: [], machine: false },
+  { id: "incline-curl", name: "Curl inclinado", primary: "BICEPS", secondary: [], machine: false },
+  { id: "cable-curl", name: "Curl na polia", primary: "BICEPS", secondary: ["FOREARMS"], machine: true },
+  { id: "rope-pushdown", name: "Tríceps na corda", primary: "TRICEPS", secondary: [], machine: true },
+  { id: "single-arm-rope-pushdown", name: "Tríceps na corda a um braço", primary: "TRICEPS", secondary: [], machine: true },
+  { id: "overhead-rope-extension", name: "Tríceps na corda acima da cabeça (de costas)", primary: "TRICEPS", secondary: [], machine: true },
+  { id: "forward-cable-extension", name: "Extensão de tríceps na polia para a frente", primary: "TRICEPS", secondary: [], machine: true },
+  { id: "skull-crusher", name: "Tríceps francês", primary: "TRICEPS", secondary: [], machine: false },
+  { id: "dips", name: "Fundos", primary: "TRICEPS", secondary: ["CHEST", "SHOULDERS"], machine: false },
+  { id: "incline-bench-press", name: "Supino inclinado", primary: "CHEST", secondary: ["SHOULDERS", "TRICEPS"], machine: false },
+  { id: "dumbbell-bench-press", name: "Supino com halteres", primary: "CHEST", secondary: ["TRICEPS", "SHOULDERS"], machine: false },
+  { id: "dumbbell-fly", name: "Aberturas com halteres", primary: "CHEST", secondary: ["SHOULDERS"], machine: false },
+  { id: "push-up", name: "Flexões", primary: "CHEST", secondary: ["TRICEPS", "SHOULDERS"], machine: false },
+  { id: "cable-crossover", name: "Crossover na polia", primary: "CHEST", secondary: ["SHOULDERS"], machine: true },
+  { id: "pec-deck", name: "Peck deck", primary: "CHEST", secondary: ["SHOULDERS"], machine: true },
+  { id: "deadlift", name: "Peso morto", primary: "LOWER_BACK", secondary: ["GLUTES", "HAMSTRINGS", "TRAPS"], machine: false },
+  { id: "pull-up", name: "Elevações na barra", primary: "LATS", secondary: ["BICEPS", "UPPER_BACK"], machine: false },
+  { id: "dumbbell-row", name: "Remada com haltere", primary: "UPPER_BACK", secondary: ["LATS", "BICEPS"], machine: false },
+  { id: "seated-cable-row", name: "Remada na polia", primary: "UPPER_BACK", secondary: ["LATS", "BICEPS"], machine: true },
+  { id: "t-bar-row", name: "Remada T", primary: "UPPER_BACK", secondary: ["LATS", "BICEPS"], machine: false },
+  { id: "lateral-raise", name: "Elevações laterais", primary: "SHOULDERS", secondary: [], machine: false },
+  { id: "front-raise", name: "Elevação frontal", primary: "SHOULDERS", secondary: [], machine: false },
+  { id: "rear-delt-fly", name: "Pássaros", primary: "SHOULDERS", secondary: ["UPPER_BACK"], machine: false },
+  { id: "arnold-press", name: "Press Arnold", primary: "SHOULDERS", secondary: ["TRICEPS"], machine: false },
+  { id: "lunge", name: "Lunges", primary: "QUADRICEPS", secondary: ["GLUTES", "HAMSTRINGS"], machine: false },
+  { id: "bulgarian-split-squat", name: "Agachamento búlgaro", primary: "QUADRICEPS", secondary: ["GLUTES"], machine: false },
+  { id: "hack-squat", name: "Hack squat", primary: "QUADRICEPS", secondary: ["GLUTES"], machine: true },
+  { id: "hip-adduction", name: "Adutora", primary: "LEGS", secondary: [], machine: true },
+  { id: "hip-abduction", name: "Abdutora", primary: "GLUTES", secondary: [], machine: true },
+  { id: "seated-calf-raise", name: "Gémeos sentado", primary: "CALVES", secondary: [], machine: true },
+  { id: "hanging-leg-raise", name: "Elevação de pernas", primary: "ABS", secondary: [], machine: false },
+  { id: "cable-crunch", name: "Crunch na polia", primary: "ABS", secondary: [], machine: true },
+].map((exercise) => ({ ...exercise, image: "exercise_" + exercise.id.replaceAll("-", "_") + ".svg" }));
+
+export const EXERCISE_FILTERS = [
+  { id: "ALL", name: "Todos" },
+  { id: "CHEST", name: "Peito", muscles: ["CHEST"] },
+  { id: "BACK", name: "Costas", muscles: ["BACK", "UPPER_BACK", "LATS", "LOWER_BACK", "TRAPS"] },
+  { id: "SHOULDERS", name: "Ombros", muscles: ["SHOULDERS"] },
+  { id: "BICEPS", name: "Bíceps", muscles: ["BICEPS"] },
+  { id: "TRICEPS", name: "Tríceps", muscles: ["TRICEPS"] },
+  { id: "LEGS", name: "Pernas", muscles: ["LEGS", "QUADRICEPS", "HAMSTRINGS", "GLUTES", "CALVES"] },
+  { id: "ABS", name: "Abdominais", muscles: ["ABS"] },
+  { id: "FOREARMS", name: "Antebraços", muscles: ["FOREARMS"] },
+  { id: "MACHINES", name: "Máquinas" },
 ];
 
 export const RANKS = [
@@ -87,6 +135,27 @@ export function calculateRankings(history) {
     const points = Math.max(-2147483648, Math.min(2147483647, raw));
     return [muscle.id, { ...total, points, rank: rankFor(points, total.series) }];
   }));
+}
+
+const plainText = (value) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+export function findExercises(filterId, search = "") {
+  const filter = EXERCISE_FILTERS.find((entry) => entry.id === filterId);
+  const words = plainText(search).split(/\s+/).filter(Boolean);
+  return CATALOG.filter((exercise) => {
+    if (filterId === "MACHINES" ? !exercise.machine : filter?.muscles && !filter.muscles.includes(exercise.primary)) return false;
+    const text = plainText(exercise.name + " " + MUSCLES.find((muscle) => muscle.id === exercise.primary).name);
+    return words.every((word) => text.includes(word));
+  }).sort((a, b) => a.name.localeCompare(b.name, "pt"));
+}
+
+// History is ordered from newest to oldest.
+export function lastSets(history, exerciseId) {
+  for (const workout of history) {
+    const sets = workout.sets.filter((set) => set.exerciseId === exerciseId);
+    if (sets.length) return sets;
+  }
+  return [];
 }
 
 export function formatWeight(weight) {

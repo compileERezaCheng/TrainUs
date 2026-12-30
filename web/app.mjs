@@ -1,5 +1,5 @@
 import {
-  CATALOG, MUSCLES, RANKS, calculateRankings, formatWeight,
+  CATALOG, EXERCISE_FILTERS, MUSCLES, RANKS, calculateRankings, findExercises, formatWeight, lastSets,
   parseRepetitions, parseWeight, tryPersist, workoutStorageKey,
 } from "./model.mjs";
 import {
@@ -53,9 +53,8 @@ let registering = false;
 let bodyRegions = null;
 let bodyRegionsIssue = false;
 let noticeTimer;
-const ui = { pickerOpen: false, machineOnly: false, pickerPage: 0, rankGuideOpen: false, draft: { weight: "", repetitions: "" } };
+const ui = { pickerOpen: false, pickerFilter: "ALL", pickerSearch: "", rankGuideOpen: false, draft: null, editSetId: null };
 let historyEdit = null;
-const exercisesPerPage = 4;
 
 try {
   storage = window.localStorage;
@@ -136,7 +135,8 @@ function persistWorkspace(nextState) {
 // A draft or open picker belongs to one workout and exercise; drop them when those change elsewhere.
 function activeAdopted(previous) {
   if (previous?.id === state.active?.id && previous?.exerciseId === state.active?.exerciseId) return false;
-  ui.draft = { weight: "", repetitions: "" };
+  ui.draft = null;
+  ui.editSetId = null;
   ui.pickerOpen = false;
   return true;
 }
@@ -443,7 +443,8 @@ function handleAuthStateChange(user, signup = null) {
     }
     ui.pickerOpen = false;
     ui.rankGuideOpen = false;
-    ui.draft = { weight: "", repetitions: "" };
+    ui.draft = null;
+    ui.editSetId = null;
     status.hidden = true;
     if (!nextUid) location.hash = "#grupos";
     if (nextUid) connectSync();
@@ -501,82 +502,116 @@ function renderEmptyWorkout() {
     pageHeading("Treino", "Regista cada série e acompanha o teu progresso.") +
     '<div class="empty-workout"><section class="empty-workout-card">' +
     '<div class="empty-workout-copy"><h2>Pronto para treinar?</h2>' +
-    '<button class="primary button-content" type="button" data-action="start-workout">' +
+    '<button class="primary button-content" type="button" data-action="open-picker" data-focus-id="open-picker" aria-haspopup="dialog">' +
     svgIcon("workout") + '<span>Iniciar treino</span></button></div>' +
-    '<img class="empty-workout-image" src="./assets/exercise_bench_press.jpg" alt="Ilustração de supino"></section></div></section>';
+    '<img class="empty-workout-image" src="./assets/exercise_bench_press.svg" alt=""></section></div></section>';
 }
 
-function renderSetForm() {
-  const weightValid = parseWeight(ui.draft.weight) !== null;
-  const repsValid = parseRepetitions(ui.draft.repetitions) !== null;
-  return '<form id="set-form" class="training-form" novalidate>' +
-    '<div class="field-pair">' +
-    '<label for="set-weight">Carga (kg)<input id="set-weight" name="weight" type="text" inputmode="decimal" autocomplete="off" value="' +
-    escapeHtml(ui.draft.weight) + '"></label>' +
-    '<label for="set-repetitions">Repetições<input id="set-repetitions" name="repetitions" type="text" inputmode="numeric" autocomplete="off" value="' +
-    escapeHtml(ui.draft.repetitions) + '"></label></div>' +
-    '<button class="primary button-content" type="submit" data-focus-id="add-set" ' +
-    (weightValid && repsValid ? "" : "disabled") + '>' + svgIcon("workout") + '<span>Adicionar série</span></button></form>';
+function setLabel(set) {
+  return formatWeight(set.weightKg) + " kg × " + set.repetitions;
 }
 
-function renderSets(active) {
-  if (!active.sets.length) return '<p class="empty-sets">Ainda não há séries. Regista a primeira acima.</p>';
-  return '<ol class="sets-list" tabindex="0" aria-label="Séries registadas">' + active.sets.map((set, index) => {
-    const exercise = exerciseById(set.exerciseId);
-    return '<li class="set-row"><span class="set-row-copy"><strong>Série ' + (index + 1) + '</strong>' +
-      '<small>' + escapeHtml(exercise.name) + ' · ' + escapeHtml(formatWeight(set.weightKg)) + ' kg × ' +
-      escapeHtml(set.repetitions) + ' repetições</small></span><button class="icon-button" type="button" data-action="remove-set" data-set-id="' +
-      escapeHtml(set.id) + '" aria-label="Remover série ' + (index + 1) + '">×</button></li>';
-  }).join("") + '</ol>';
+function setCount(count) {
+  return count + (count === 1 ? " série" : " séries");
+}
+
+function editedSet() {
+  return state.active?.sets.find((set) => set.id === ui.editSetId && set.exerciseId === state.active.exerciseId);
+}
+
+// Until the fields are touched they suggest the previous set, or the first one of the last workout.
+function setDraft() {
+  if (ui.draft) return ui.draft;
+  const { sets, exerciseId } = state.active;
+  const set = editedSet() ?? sets.findLast((entry) => entry.exerciseId === exerciseId) ?? lastSets(state.history, exerciseId)[0];
+  return set ? { weight: String(set.weightKg).replace(".", ","), repetitions: String(set.repetitions) } : { weight: "", repetitions: "" };
+}
+
+function draftValid({ weight, repetitions }) {
+  return parseWeight(weight) !== null && parseRepetitions(repetitions) !== null;
+}
+
+function renderStepper(name, label, value, step, inputMode) {
+  const button = (sign, amount, text) => '<button type="button" data-action="step-set" data-field="' + name + '" data-step="' + amount +
+    '" aria-label="' + text + '">' + sign + '</button>';
+  return '<div class="stepper-field"><label for="set-' + name + '">' + label + '</label><div class="stepper">' +
+    button("−", -step, "Diminuir " + label.toLowerCase()) +
+    '<input id="set-' + name + '" name="' + name + '" type="text" inputmode="' + inputMode + '" autocomplete="off" value="' + escapeHtml(value) + '">' +
+    button("+", step, "Aumentar " + label.toLowerCase()) + '</div></div>';
+}
+
+function renderSetForm(sets) {
+  const draft = setDraft();
+  const editing = sets.indexOf(editedSet());
+  return '<form id="set-form" class="set-form" novalidate><div class="field-pair">' +
+    renderStepper("weight", "Carga (kg)", draft.weight, 2.5, "decimal") +
+    renderStepper("repetitions", "Repetições", draft.repetitions, 1, "numeric") + '</div><div class="set-form-actions">' +
+    (editing < 0 ? '' :
+      '<button class="danger" type="button" data-action="remove-set">Apagar</button>' +
+      '<button class="secondary" type="button" data-action="cancel-set-edit">Cancelar</button>') +
+    '<button class="primary" type="submit" data-focus-id="add-set" ' + (draftValid(draft) ? "" : "disabled") + '>' +
+    (editing < 0 ? "Registar série " + (sets.length + 1) : "Guardar série " + (editing + 1)) + '</button></div></form>';
+}
+
+function renderWorkoutExercise(exerciseId, sets) {
+  const exercise = exerciseById(exerciseId);
+  const image = '<img src="./assets/' + escapeHtml(exercise.image) + '" alt="">';
+  if (exerciseId !== state.active.exerciseId) {
+    return '<button class="panel workout-exercise workout-exercise-heading" type="button" data-action="select-exercise" data-exercise-id="' +
+      escapeHtml(exerciseId) + '">' + image + '<span><strong>' + escapeHtml(exercise.name) + '</strong><small>' + setCount(sets.length) + '</small></span></button>';
+  }
+  const previous = lastSets(state.history, exerciseId);
+  return '<section class="panel workout-exercise" aria-labelledby="open-exercise"><div class="workout-exercise-heading">' + image +
+    '<div><h2 id="open-exercise">' + escapeHtml(exercise.name) + '</h2><small>' +
+    (previous.length ? 'Última vez: ' + escapeHtml(previous.map(setLabel).join(" · ")) : 'Ainda sem registos') + '</small></div></div>' +
+    (sets.length ? '<ol class="workout-sets">' + sets.map((set, index) =>
+      '<li><button class="workout-set" type="button" data-action="edit-set" data-set-id="' + escapeHtml(set.id) + '" data-focus-id="set-' + escapeHtml(set.id) +
+      '" aria-pressed="' + (set.id === ui.editSetId) + '" aria-label="Editar série ' + (index + 1) + ': ' + escapeHtml(setLabel(set)) + ' repetições">' +
+      '<span>' + (index + 1) + '</span><strong>' + escapeHtml(setLabel(set)) + '</strong><small>Editar</small></button></li>').join("") + '</ol>' : '') +
+    renderSetForm(sets) + '</section>';
 }
 
 function renderTraining() {
   if (!state.active) return renderEmptyWorkout();
   const active = state.active;
-  const exercise = exerciseById(active.exerciseId);
-  const canFinish = active.sets.length > 0;
-  return '<section class="page" aria-labelledby="page-title">' +
+  const groups = groupWorkoutSets(active);
+  if (!groups.has(active.exerciseId)) groups.set(active.exerciseId, []);
+  return '<section class="page workout-page" aria-labelledby="page-title">' +
     '<header class="active-topline"><div class="active-topline-copy">' +
-    '<h1 id="page-title">Treino</h1><p>Iniciado às ' + escapeHtml(timeLabel(active.startedAt)) +
-    ' · ' + active.sets.length + (active.sets.length === 1 ? ' série registada' : ' séries registadas') + '</p></div>' +
-    '<button class="danger" type="button" data-action="finish-workout" ' + (canFinish ? "" : "disabled") +
-    '>Concluir treino</button></header>' +
-    '<div class="active-layout"><section class="panel exercise-panel" aria-label="Exercício e registo de séries">' +
-    '<img class="exercise-image" src="./assets/' + escapeHtml(exercise.image) + '" alt="Ilustração de ' + escapeHtml(exercise.name) + '">' +
-    '<button class="exercise-select" type="button" data-action="open-picker" data-focus-id="exercise-picker-trigger" aria-haspopup="dialog">' +
-    '<img src="./assets/' + escapeHtml(exercise.image) + '" alt=""><span class="exercise-select-copy"><strong>' + escapeHtml(exercise.name) +
-    '</strong><small>Principal: ' + escapeHtml(muscleName(exercise.primary)) +
-    (exercise.machine ? ' · Máquina' : '') + '</small></span><span class="chevron" aria-hidden="true">⌄</span></button>' +
-    renderSetForm() + '</section><section class="panel sets-panel" aria-labelledby="sets-heading"><div class="panel-heading">' +
-    '<h2 id="sets-heading">Séries registadas</h2>' +
-    '<span class="tag">' + active.sets.length + '</span></div>' + renderSets(active) + '</section></div></section>';
+    '<h1 id="page-title">Treino</h1><p>Iniciado às ' + escapeHtml(timeLabel(active.startedAt)) + ' · ' + setCount(active.sets.length) + '</p></div>' +
+    '<button class="secondary" type="button" data-action="finish-workout" ' + (active.sets.length ? "" : "disabled") +
+    '>Concluir treino</button></header><div class="workout-list">' +
+    Array.from(groups, ([exerciseId, sets]) => renderWorkoutExercise(exerciseId, sets)).join("") +
+    '<button class="secondary add-exercise" type="button" data-action="open-picker" data-focus-id="open-picker" aria-haspopup="dialog">+ Adicionar exercício</button>' +
+    '</div></section>';
+}
+
+function renderExerciseOptions() {
+  const found = findExercises(ui.pickerFilter, ui.pickerSearch);
+  const recentIds = [...new Set(state.history.flatMap((workout) => workout.sets.map((set) => set.exerciseId)))].slice(0, 6);
+  const recent = recentIds.map((id) => found.find((exercise) => exercise.id === id)).filter(Boolean);
+  const list = (exercises) => '<div class="exercise-grid">' + exercises.map((exercise) => {
+    const last = lastSets(state.history, exercise.id)[0];
+    return '<button class="exercise-option" type="button" data-action="select-exercise" data-exercise-id="' + escapeHtml(exercise.id) + '">' +
+      '<img src="./assets/' + escapeHtml(exercise.image) + '" alt="" loading="lazy"><span><strong>' + escapeHtml(exercise.name) + '</strong><small>' +
+      escapeHtml(muscleName(exercise.primary)) + (last ? ' · Última vez: ' + escapeHtml(setLabel(last)) : '') + '</small></span></button>';
+  }).join("") + '</div>';
+  if (!found.length) return '<p class="muted">Nenhum exercício encontrado.</p>';
+  if (!recent.length) return list(found);
+  return '<h3>Recentes</h3>' + list(recent) + (recent.length === found.length ? '' :
+    '<h3>Outros exercícios</h3>' + list(found.filter((exercise) => !recent.includes(exercise))));
 }
 
 function renderPickerDialog() {
   if (!ui.pickerOpen) return "";
-  const options = CATALOG.filter((exercise) => !ui.machineOnly || exercise.machine);
-  const pageCount = Math.ceil(options.length / exercisesPerPage);
-  const first = ui.pickerPage * exercisesPerPage;
   return '<dialog id="exercise-picker" class="exercise-dialog" aria-labelledby="picker-title"><div class="dialog-shell">' +
     '<header class="dialog-header"><button class="icon-button dialog-close" type="button" data-action="close-picker" aria-label="Voltar ao treino">←</button>' +
-    '<h2 id="picker-title">Escolher exercício</h2><span></span></header>' +
-    '<div class="dialog-filters" role="group" aria-label="Filtrar exercícios">' +
-    '<button class="chip" type="button" data-action="picker-filter" data-filter="all" data-focus-id="filter-all" aria-pressed="' + (!ui.machineOnly) + '" autofocus>Todos</button>' +
-    '<button class="chip" type="button" data-action="picker-filter" data-filter="machines" data-focus-id="filter-machines" aria-pressed="' + ui.machineOnly + '">Máquinas</button></div>' +
-    '<div class="exercise-options">' + options.slice(first, first + exercisesPerPage).map((exercise) =>
-      '<button class="exercise-option" type="button" data-action="select-exercise" data-exercise-id="' + escapeHtml(exercise.id) + '">' +
-      '<img src="./assets/' + escapeHtml(exercise.image) + '" alt="" loading="lazy">' +
-      '<strong>' + escapeHtml(exercise.name) + '</strong>' +
-      '<small>Principal: ' + escapeHtml(muscleName(exercise.primary)) +
-      (exercise.secondary.length ? ' · Também: ' + escapeHtml(exercise.secondary.map(muscleName).join(", ")) : '') + '</small>' +
-      '</button>'
-    ).join("") + '</div>' +
-    '<nav class="picker-pages" aria-label="Páginas de exercícios">' +
-    '<button class="secondary" type="button" data-action="picker-page" data-step="-1" data-focus-id="picker-prev" ' +
-    (ui.pickerPage === 0 ? 'disabled' : '') + '>Anterior</button>' +
-    '<span aria-live="polite">' + (ui.pickerPage + 1) + ' / ' + pageCount + '</span>' +
-    '<button class="secondary" type="button" data-action="picker-page" data-step="1" data-focus-id="picker-next" ' +
-    (ui.pickerPage + 1 === pageCount ? 'disabled' : '') + '>Seguinte</button></nav></div></dialog>';
+    '<h2 id="picker-title">Escolher exercício</h2></header>' +
+    '<div class="dialog-filters"><input id="picker-search" class="picker-search" type="search" placeholder="Pesquisar" aria-label="Pesquisar exercício" autocomplete="off" value="' +
+    escapeHtml(ui.pickerSearch) + '"><div class="picker-chips" role="group" aria-label="Filtrar exercícios">' + EXERCISE_FILTERS.map((filter) =>
+      '<button class="chip" type="button" data-action="picker-filter" data-filter="' + filter.id + '" aria-pressed="' + (filter.id === ui.pickerFilter) + '">' +
+      filter.name + '</button>').join("") + '</div></div>' +
+    '<div class="exercise-options">' + renderExerciseOptions() + '</div></div></dialog>';
 }
 
 function groupWorkoutSets(workout) {
@@ -774,23 +809,29 @@ function renderSettings() {
       : '') + '</section></div></section>';
 }
 
+function closePicker() {
+  ui.pickerOpen = false;
+  render();
+  focusById("open-picker");
+}
+
+function updatePickerOptions() {
+  const options = view.querySelector(".exercise-options");
+  options.innerHTML = renderExerciseOptions();
+  options.scrollTop = 0;
+}
+
 function attachPickerDialog() {
   const dialog = document.getElementById("exercise-picker");
   if (!dialog || dialog.open) return;
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
-    ui.pickerOpen = false;
-    render();
-    focusById("exercise-picker-trigger");
+    closePicker();
   });
   dialog.addEventListener("click", (event) => {
-    if (event.target !== dialog) return;
-    ui.pickerOpen = false;
-    render();
-    focusById("exercise-picker-trigger");
+    if (event.target === dialog) closePicker();
   });
   dialog.showModal();
-  focusById(ui.machineOnly ? "filter-machines" : "filter-all");
 }
 
 function attachRankDialog() {
@@ -821,11 +862,13 @@ function render() {
     return;
   }
   social?.pause();
+  const scrollTop = view.querySelector(".workout-list")?.scrollTop;
   view.innerHTML = current === "treino" ? renderTraining()
     : current === "historico" ? renderHistory()
     : current === "corpo" ? renderBody()
     : renderSettings();
-  view.insertAdjacentHTML("beforeend", renderPickerDialog());
+  if (current === "treino") view.insertAdjacentHTML("beforeend", renderPickerDialog());
+  if (scrollTop) view.querySelector(".workout-list")?.scrollTo(0, scrollTop);
   attachPickerDialog();
   attachRankDialog();
   updateSyncLabel();
@@ -847,14 +890,30 @@ view.addEventListener("input", (event) => {
     historyEdit.sets[Number(input.dataset.editIndex)][input.name] = input.value;
     return;
   }
-  if (!(input instanceof HTMLInputElement) || !["weight", "repetitions"].includes(input.name)) return;
-  ui.draft[input.name] = input.value;
+  if (input.id === "picker-search") {
+    ui.pickerSearch = input.value;
+    updatePickerOptions();
+    return;
+  }
   const form = input.closest("#set-form");
-  if (!form) return;
-  form.querySelector('[type="submit"]').disabled =
-    parseWeight(ui.draft.weight) === null || parseRepetitions(ui.draft.repetitions) === null;
-  input.removeAttribute("aria-invalid");
+  if (form) readSetForm(form);
 });
+
+function readSetForm(form) {
+  ui.draft = { weight: form.elements.weight.value, repetitions: form.elements.repetitions.value };
+  form.querySelector('[type="submit"]').disabled = !draftValid(ui.draft);
+}
+
+// Leaves any edit and shows the fields for the next set of the open exercise.
+function showSetForm() {
+  ui.draft = null;
+  ui.editSetId = null;
+  render();
+  const form = view.querySelector("#set-form");
+  form?.scrollIntoView({ block: "nearest" });
+  const submit = form?.querySelector('[type="submit"]');
+  (submit?.disabled ? form.elements.weight : submit)?.focus({ preventScroll: true });
+}
 
 view.addEventListener("submit", (event) => {
   if (event.target.id === "history-edit-form") {
@@ -865,64 +924,65 @@ view.addEventListener("submit", (event) => {
   if (event.target.id !== "set-form") return;
   event.preventDefault();
   if (!state.active) return;
-  if (state.active.sets.length >= MAX_WORKOUT_SETS) {
-    showNotice("Este treino atingiu o limite de " + MAX_WORKOUT_SETS + " séries.");
-    return;
-  }
-  const weightKg = parseWeight(ui.draft.weight);
-  const repetitions = parseRepetitions(ui.draft.repetitions);
-  if (weightKg === null || repetitions === null) {
+  readSetForm(event.target);
+  if (!draftValid(ui.draft)) {
     showNotice("Confirma a carga e introduz repetições inteiras positivas.");
     return;
   }
-  const set = { id: makeId(), exerciseId: state.active.exerciseId, weightKg, repetitions };
-  const active = { ...state.active, sets: [...state.active.sets, set] };
-  if (save({ ...state, active })) {
-    ui.draft = { weight: "", repetitions: "" };
-    render();
-    focusById("set-weight");
-    showNotice("Série guardada.", "success");
+  const values = { weightKg: parseWeight(ui.draft.weight), repetitions: parseRepetitions(ui.draft.repetitions) };
+  const edited = editedSet();
+  if (!edited && state.active.sets.length >= MAX_WORKOUT_SETS) {
+    showNotice("Este treino atingiu o limite de " + MAX_WORKOUT_SETS + " séries.");
+    return;
   }
+  const sets = edited ? state.active.sets.map((set) => set === edited ? { ...set, ...values } : set)
+    : [...state.active.sets, { id: makeId(), exerciseId: state.active.exerciseId, ...values }];
+  if (save({ ...state, active: { ...state.active, sets } })) showSetForm();
 });
 
 view.addEventListener("click", (event) => {
   const target = event.target.closest("[data-action]");
   if (!target || !view.contains(target)) return;
   const action = target.dataset.action;
-  if (action === "start-workout" && !state.active) {
-    ui.draft = { weight: "", repetitions: "" };
-    update({ ...state, active: { id: makeId(), startedAt: new Date().toISOString(), sets: [], exerciseId: CATALOG[0].id } },
-      "Treino iniciado.", "exercise-picker-trigger");
-  } else if (action === "open-picker" && state.active) {
+  if (action === "open-picker") {
     ui.pickerOpen = true;
-    ui.machineOnly = false;
-    ui.pickerPage = 0;
+    ui.pickerFilter = "ALL";
+    ui.pickerSearch = "";
     render();
   } else if (action === "close-picker") {
-    ui.pickerOpen = false;
-    render();
-    focusById("exercise-picker-trigger");
+    closePicker();
   } else if (action === "picker-filter") {
-    ui.machineOnly = target.dataset.filter === "machines";
-    ui.pickerPage = 0;
-    render();
-  } else if (action === "picker-page" && ui.pickerOpen) {
-    const pageCount = Math.ceil(CATALOG.filter((exercise) => !ui.machineOnly || exercise.machine).length / exercisesPerPage);
-    ui.pickerPage = Math.max(0, Math.min(pageCount - 1, ui.pickerPage + Number(target.dataset.step)));
-    render();
-    if (!view.querySelector('[data-focus-id="' + target.dataset.focusId + '"]')?.disabled) focusById(target.dataset.focusId);
-    else focusById(ui.machineOnly ? "filter-machines" : "filter-all");
-  } else if (action === "select-exercise" && state.active) {
+    ui.pickerFilter = target.dataset.filter;
+    for (const chip of view.querySelectorAll("[data-filter]")) chip.setAttribute("aria-pressed", chip === target);
+    updatePickerOptions();
+  } else if (action === "select-exercise") {
     const exerciseId = target.dataset.exerciseId;
     if (!CATALOG.some((exercise) => exercise.id === exerciseId)) return;
-    if (save({ ...state, active: { ...state.active, exerciseId } })) {
+    const active = state.active ? { ...state.active, exerciseId }
+      : { id: makeId(), startedAt: new Date().toISOString(), sets: [], exerciseId };
+    if (save({ ...state, active })) {
       ui.pickerOpen = false;
-      render();
-      focusById("exercise-picker-trigger");
+      showSetForm();
     }
-  } else if (action === "remove-set" && state.active) {
-    const active = { ...state.active, sets: state.active.sets.filter((set) => set.id !== target.dataset.setId) };
-    update({ ...state, active }, "Série removida.", "set-weight");
+  } else if (action === "step-set") {
+    const form = target.closest("form");
+    const input = form.elements[target.dataset.field];
+    const weight = input.name === "weight";
+    const value = (weight ? parseWeight(input.value) : parseRepetitions(input.value)) ?? 0;
+    const next = Math.max(weight ? 0 : 1, Math.round((value + Number(target.dataset.step)) * 100) / 100);
+    input.value = String(next).replace(".", ",");
+    readSetForm(form);
+  } else if (action === "edit-set" && state.active) {
+    ui.editSetId = ui.editSetId === target.dataset.setId ? null : target.dataset.setId;
+    ui.draft = null;
+    render();
+    view.querySelector("#set-form")?.scrollIntoView({ block: "nearest" });
+    focusById(target.dataset.focusId);
+  } else if (action === "cancel-set-edit") {
+    showSetForm();
+  } else if (action === "remove-set" && editedSet()) {
+    const active = { ...state.active, sets: state.active.sets.filter((set) => set.id !== ui.editSetId) };
+    if (save({ ...state, active })) showSetForm();
   } else if (action === "finish-workout" && state.active?.sets.length) {
     const completed = { ...state.active, completedAt: new Date().toISOString() };
     const history = [completed, ...state.history.filter((workout) => workout.id !== completed.id)];
