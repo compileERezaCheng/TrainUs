@@ -21,13 +21,18 @@ internal enum class BodyFigure(val label: Int, val frontImage: Int, val backImag
 
 internal fun Context.bodyPreferences(uid: String) = getSharedPreferences("body-$uid", Context.MODE_PRIVATE)
 
-internal fun Context.readBodyFigure(uid: String): BodyFigure {
+internal fun Context.readBodyFigure(uid: String): BodyFigure? {
     val savedFigure = bodyPreferences(uid).getString("figure", null)
-    return BodyFigure.entries.firstOrNull { it.name == savedFigure } ?: BodyFigure.MALE
+    return BodyFigure.entries.firstOrNull { it.name == savedFigure }
 }
 
+internal fun Context.isBodyFigurePending(uid: String) = bodyPreferences(uid).getBoolean("figurePending", false)
+
+internal fun Context.markBodyFigurePublished(uid: String) =
+    bodyPreferences(uid).edit().remove("figurePending").apply()
+
 internal fun Context.saveBodyFigure(uid: String, figure: BodyFigure) {
-    bodyPreferences(uid).edit().putString("figure", figure.name).apply()
+    bodyPreferences(uid).edit().putString("figure", figure.name).putBoolean("figurePending", true).apply()
 }
 
 @Composable

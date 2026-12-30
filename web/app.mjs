@@ -133,10 +133,40 @@ function persistWorkspace(nextState) {
   }
 }
 
+// A draft or open picker belongs to one workout and exercise; drop them when those change elsewhere.
+function activeAdopted(previous) {
+  if (previous?.id === state.active?.id && previous?.exerciseId === state.active?.exerciseId) return false;
+  ui.draft = { weight: "", repetitions: "" };
+  ui.pickerOpen = false;
+  return true;
+}
+
+// Returns true when another tab changed the active workout since this one last read it.
+function adoptOtherTab() {
+  let saved;
+  try {
+    const raw = storage.getItem(workoutStorageKey(currentUid));
+    if (!raw) return false;
+    saved = parseWorkspace(raw);
+  } catch {
+    return false;
+  }
+  if (JSON.stringify(saved.active) === JSON.stringify(state.active)) return false;
+  const previous = state.active;
+  state = { ...state, active: saved.active, history: mergeHistory(state.history, saved.history) };
+  activeAdopted(previous);
+  return true;
+}
+
 function save(nextState) {
   if (!currentUid || auth?.currentUser?.uid !== currentUid) return false;
   if (storageIssue || !storage) {
     showNotice("Não foi possível ler os dados guardados. A gravação está bloqueada para proteger os dados existentes.");
+    return false;
+  }
+  if (nextState.active !== state.active && adoptOtherTab()) {
+    render();
+    showNotice("Este treino mudou noutro separador. Revê as séries e repete a ação.");
     return false;
   }
   const saved = persistWorkspace(nextState);
@@ -144,8 +174,12 @@ function save(nextState) {
     showNotice("Não foi possível guardar. Os dados anteriores foram preservados.");
     return false;
   }
+  const previous = state.active;
+  const unrelated = nextState.active === previous;
   state = saved;
   status.hidden = true;
+  // This save did not touch the workout, so a different one came from another tab.
+  if (unrelated && activeAdopted(previous)) render();
   void uploadPending();
   return true;
 }
@@ -249,8 +283,9 @@ function updateSyncLabel() {
 
 function receiveCloudState(nextState, visibleRoutes = []) {
   const focus = document.activeElement?.dataset.focusId;
+  const previous = state.active;
   state = persistWorkspace(nextState) ?? nextState;
-  if (visibleRoutes.includes(route()) && !(route() === "historico" && historyEdit)) {
+  if (activeAdopted(previous) || (visibleRoutes.includes(route()) && !(route() === "historico" && historyEdit))) {
     render();
     focusById(focus);
   }
@@ -304,6 +339,23 @@ function connectSync() {
   }, failed));
 }
 
+async function publishRanks(sync) {
+  if (!sync.historyReady || !sync.figureReady || !state.history.length) return;
+  const ranks = Object.fromEntries(Object.entries(calculateRankings(state.history))
+    .filter(([, total]) => total.rank.id !== "NONE").map(([muscle, total]) => [muscle, total.rank.id]));
+  const published = JSON.stringify([state.bodyFigure, ranks]);
+  if (sync.published === published) return;
+  sync.published = published;
+  try {
+    if (!await sync.store.publishBody(state.bodyFigure, ranks)) sync.published = null;
+  } catch {
+    sync.published = null;
+    if (sync !== cloudSync) return;
+    sync.writeError = true;
+    updateSyncLabel();
+  }
+}
+
 async function uploadPending() {
   const sync = cloudSync;
   if (!sync || sync.saving || sync.readError || sync.writeError || auth?.currentUser?.uid !== sync.uid) {
@@ -314,11 +366,12 @@ async function uploadPending() {
     ? state.history.filter((workout) => !sync.workoutIds.has(workout.id) &&
       !sync.invalidWorkoutIds.has(workout.id) && workoutCanSync(workout)).slice(0, 100) : [];
   const figure = state.bodyFigure;
-  const saveFigure = sync.figureReady &&
+  const nickname = sync.historyReady ? state.pendingProfileNick : null;
+  const saveFigure = sync.figureReady && !state.pendingProfileNick &&
     (state.bodyFigurePending || (sync.initializeFigure && !sync.receivedFigure));
   const initializeFigure = !state.bodyFigurePending;
-  const nickname = sync.historyReady ? state.pendingProfileNick : null;
   if (!history.length && !saveFigure && !nickname) {
+    void publishRanks(sync);
     updateSyncLabel();
     return;
   }
@@ -858,7 +911,7 @@ view.addEventListener("click", (event) => {
     ui.pickerPage = Math.max(0, Math.min(pageCount - 1, ui.pickerPage + Number(target.dataset.step)));
     render();
     if (!view.querySelector('[data-focus-id="' + target.dataset.focusId + '"]')?.disabled) focusById(target.dataset.focusId);
-    focusById(ui.machineOnly ? "filter-machines" : "filter-all");
+    else focusById(ui.machineOnly ? "filter-machines" : "filter-all");
   } else if (action === "select-exercise" && state.active) {
     const exerciseId = target.dataset.exerciseId;
     if (!CATALOG.some((exercise) => exercise.id === exerciseId)) return;
@@ -1012,6 +1065,24 @@ authForm.addEventListener("submit", async (event) => {
 });
 
 window.addEventListener("hashchange", render);
+window.addEventListener("storage", (event) => {
+  if (!currentUid || storageIssue || event.key !== workoutStorageKey(currentUid)) return;
+  try {
+    // Read the current value: a queued event can be older than what is stored.
+    const saved = parseWorkspace(storage.getItem(event.key));
+    const previous = state.active;
+    state = { ...state, active: saved.active, history: mergeHistory(state.history, saved.history), bodyFigure: saved.bodyFigure,
+      bodyFigurePending: saved.bodyFigurePending };
+    activeAdopted(previous);
+  } catch {
+    return;
+  }
+  if (route() === "historico" && historyEdit) return;
+  const { id, dataset } = document.activeElement ?? {};
+  render();
+  if (id) document.getElementById(id)?.focus({ preventScroll: true });
+  else focusById(dataset?.focusId);
+});
 window.addEventListener("online", () => {
   if (cloudSync?.readError || cloudSync?.writeError) connectSync();
 });

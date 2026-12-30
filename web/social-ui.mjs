@@ -422,6 +422,7 @@ export function socialUi(root, { db, sdk, user, escape: e, notice }) {
   }
 
   root.addEventListener("input", (event) => {
+    if (event.target.name === "public") event.target.dataset.touched = "true";
     if (current && event.target.name === "message") model.draft = event.target.value;
     if (current && event.target.name === "term") model.term = event.target.value;
   }, { signal: life.signal });
@@ -433,6 +434,8 @@ export function socialUi(root, { db, sdk, user, escape: e, notice }) {
     const fields = new FormData(event.target);
     const value = (name) => String(fields.get(name) ?? "").trim();
     const id = current.route.id;
+    const box = event.target.querySelector('input[name="public"]');
+    const publicChoice = box?.dataset.touched ? box.checked : null;
     void work(async (data, active) => {
       if (action === "create-group") {
         const name = value("name");
@@ -460,7 +463,7 @@ export function socialUi(root, { db, sdk, user, escape: e, notice }) {
         if (!validNickname(nick) && nick !== data.profile?.nick) throw new Error("Escolhe um nick de até 40 caracteres, sem espaços.");
         const avatar = await encodeSocialAvatar(fields.get("photo"), sdk);
         if (!active()) return;
-        await store.updateProfile(nick, fields.has("public"), avatar);
+        await store.updateProfile(nick, publicChoice, avatar);
         if (active()) location.hash = "#perfil";
       } else if (action === "edit-group") {
         const name = value("name");

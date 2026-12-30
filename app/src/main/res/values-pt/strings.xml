@@ -128,6 +128,8 @@
     <string name="group_member_action_failed">Não foi possível atualizar este membro.</string>
     <string name="group_invite_waiting_for_admin">Um admin tem de gerar um código.</string>
     <string name="leave_group">Sair do grupo</string>
+    <string name="leave_group_confirm">Sair deste grupo? Vais precisar de um convite válido para voltar a entrar.</string>
+    <string name="leave_group_confirm_last">És o último membro. Se saíres, ninguém volta a conseguir entrar neste grupo.</string>
     <string name="leave_failed">Não foi possível sair do grupo.</string>
     <string name="group_chat">Chat do grupo</string>
     <string name="empty_chat">Ainda não há mensagens. Envia a primeira.</string>

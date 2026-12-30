@@ -47,3 +47,9 @@ private val Exercise.rankingMuscle: MuscleGroup
         }
         else -> primaryMuscleGroup
     }
+
+// Each device only knows its own history, so a shared rank never goes down.
+fun mergeRanks(shared: Map<MuscleGroup, MuscleRank>, local: Map<MuscleGroup, MuscleRank>) =
+    (shared.keys + local.keys).associateWith { muscle ->
+        maxOf(shared[muscle] ?: MuscleRank.NONE, local[muscle] ?: MuscleRank.NONE)
+    }

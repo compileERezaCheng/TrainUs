@@ -1,7 +1,7 @@
-import { CATALOG, MUSCLES } from "./model.mjs";
+import { CATALOG, MUSCLES, RANKS } from "./model.mjs";
 
 export const BODY_FIGURES = ["MALE", "FEMALE"];
-export const MAX_WORKOUT_SETS = 12;
+export const MAX_WORKOUT_SETS = 100;
 const exerciseIds = new Set(CATALOG.map((exercise) => exercise.id));
 const workoutIdPattern = /^[a-zA-Z0-9_-]+$/;
 
@@ -40,6 +40,16 @@ export function workoutCanSync(workout) {
     workout.sets.every((set) => set.id.length <= 128 && set.weightKg <= 1000000);
 }
 
+// Each device only knows its own history, so a shared rank never goes down.
+export function mergeRanks(shared, local) {
+  const level = (id) => RANKS.findIndex((rank) => rank.id === id);
+  const merged = { ...shared };
+  for (const [muscle, rank] of Object.entries(local)) {
+    if (level(rank) > level(merged[muscle])) merged[muscle] = rank;
+  }
+  return merged;
+}
+
 export function parseWorkspace(raw) {
   const saved = JSON.parse(raw);
   if (!saved || saved.version !== 1 || !Array.isArray(saved.history) ||
@@ -68,7 +78,7 @@ export function guestWorkoutsForAccount(guest, account) {
 
 function decodeWorkout(snapshot) {
   const workout = { ...snapshot.data(), id: snapshot.id };
-  if (!validCompletedWorkout(workout)) {
+  if (!workoutCanSync(workout)) {
     throw new Error("Synced workout data has an unexpected shape.");
   }
   return workout;
@@ -117,7 +127,17 @@ export function accountStore(db, sdk, uid) {
       }
       return { history, invalidIds };
     }, (decoded, online) => receive(decoded?.history ?? null, online, decoded?.invalidIds ?? []), failed),
-    watchBodyFigure: (receive, failed) => watch(settings, (snapshot) => snapshot.data()?.bodyFigure ?? null, receive, failed),
+    watchBodyFigure(receive, failed) {
+      const seen = {};
+      const listen = (name, ref, field) => watch(ref, (snapshot) => snapshot.data()?.[field] ?? null, (value, online) => {
+        seen[name] = { value, online };
+        if (seen.shared && seen.own) {
+          receive(seen.shared.value ?? seen.own.value, seen.shared.online && seen.own.online);
+        }
+      }, failed);
+      const stops = [listen("shared", sdk.doc(db, "bodyProfiles", uid), "figure"), listen("own", settings, "bodyFigure")];
+      return () => stops.forEach((stop) => stop());
+    },
     saveMissingWorkouts(history) {
       return sdk.runTransaction(db, async (transaction) => {
         const refs = history.map((workout) => sdk.doc(workouts, workout.id));
@@ -143,10 +163,31 @@ export function accountStore(db, sdk, uid) {
       });
     },
     saveBodyFigure(bodyFigure, initialize = false) {
-      if (!initialize) return sdk.setDoc(settings, { bodyFigure });
+      if (!initialize) {
+        const body = sdk.doc(db, "bodyProfiles", uid);
+        return sdk.runTransaction(db, async (transaction) => {
+          const shared = (await transaction.get(profile)).exists();
+          const ranks = shared ? (await transaction.get(body)).data()?.ranks ?? {} : null;
+          transaction.set(settings, { bodyFigure });
+          if (shared) transaction.set(body, { figure: bodyFigure, ranks });
+        });
+      }
       return sdk.runTransaction(db, async (transaction) => {
         const saved = await transaction.get(settings);
         if (!saved.exists()) transaction.set(settings, { bodyFigure });
+      });
+    },
+    publishBody(figure, ranks) {
+      const body = sdk.doc(db, "bodyProfiles", uid);
+      return sdk.runTransaction(db, async (transaction) => {
+        if (!(await transaction.get(profile)).exists()) return false;
+        const saved = (await transaction.get(body)).data();
+        const previous = saved?.ranks ?? {};
+        const next = { figure: saved?.figure ?? figure, ranks: mergeRanks(previous, ranks) };
+        if (!saved || Object.entries(next.ranks).some(([muscle, rank]) => previous[muscle] !== rank)) {
+          transaction.set(body, next);
+        }
+        return true;
       });
     },
     ensureProfile(nick) {

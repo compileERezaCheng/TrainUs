@@ -21,6 +21,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.compileerezacheng.trainus.domain.GroupInviteCode
 import com.compileerezacheng.trainus.data.LocalWorkoutRepository
 import com.compileerezacheng.trainus.data.FirebaseSocialRepository
 import com.compileerezacheng.trainus.data.awaitResult
@@ -225,12 +226,13 @@ class FirebaseAppFlowTest {
                     social.updateGroup(group.id, "Grupo com fotografia", avatar)
                     assertTrue(social.readProfilePhoto("groups/${group.id}/assets/avatar").isNotEmpty())
                     val token = checkNotNull(social.groupInviteCode(group.id))
-                    assertEquals(5, token.length)
+                    assertEquals(GroupInviteCode.length, token.length)
         assertEquals(token, social.currentGroupInviteCode(group.id))
                     assertEquals("Grupo com fotografia", social.previewGroupInviteCode(token))
                 }
                 waitForText("Grupo com fotografia")
                 compose.onNodeWithText("Sair do grupo").performClick()
+                compose.onNodeWithTag("confirm-leave-group").performClick()
                 waitForText("Pertences a 0 de 3 grupos.")
             }
         } finally {

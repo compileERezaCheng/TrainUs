@@ -28,29 +28,9 @@ service cloud.firestore {
         function validExercise(value) {
           return value.matches('bench-press|squat|row|curl|triceps-extension|shoulder-press|crunch|shrug|wrist-curl|hip-thrust|romanian-deadlift|calf-raise|leg-press|chest-press|lat-pulldown|leg-curl|cable-pushdown|face-pull|lumbar-extension|leg-extension');
         }
-        function validSet(row) {
-          let repetitions = row.repetitions;
-          let weight = row.weightKg;
-          return row.keys().hasOnly(['id', 'exerciseId', 'weightKg', 'repetitions']) &&
-            row.id.matches('[a-zA-Z0-9_-]{1,128}') && validExercise(row.exerciseId) &&
-            weight >= 0 && weight <= 1000000 && repetitions is int && repetitions > 0 && repetitions <= 2147483647;
-        }
         function validSets(sets) {
-          let count = sets.size();
-          // Rules have no iteration over a list's elements.
-          return sets is list && count > 0 && count <= 12 &&
-            (count <= 0 || validSet(sets[0])) &&
-            (count <= 1 || validSet(sets[1])) &&
-            (count <= 2 || validSet(sets[2])) &&
-            (count <= 3 || validSet(sets[3])) &&
-            (count <= 4 || validSet(sets[4])) &&
-            (count <= 5 || validSet(sets[5])) &&
-            (count <= 6 || validSet(sets[6])) &&
-            (count <= 7 || validSet(sets[7])) &&
-            (count <= 8 || validSet(sets[8])) &&
-            (count <= 9 || validSet(sets[9])) &&
-            (count <= 10 || validSet(sets[10])) &&
-            (count <= 11 || validSet(sets[11]));
+          // Rules cannot iterate over a list. Only the owner reads these, and clients validate each set.
+          return sets is list && sets.size() > 0 && sets.size() <= 100;
         }
         function validWorkout() {
           return workoutId.size() <= 128 && workoutId.matches('[a-zA-Z0-9_-]+') &&

@@ -55,7 +55,7 @@ import kotlinx.coroutines.launch
 internal fun AuthScreen(onAuthenticated: (FirebaseUser, String?) -> Unit) {
     var creatingAccount by rememberSaveable { mutableStateOf(true) }
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var nick by rememberSaveable { mutableStateOf("") }
     var figure by rememberSaveable { mutableStateOf<BodyFigure?>(null) }
     var pending by remember { mutableStateOf(false) }
@@ -161,6 +161,7 @@ internal fun AuthScreen(onAuthenticated: (FirebaseUser, String?) -> Unit) {
             modifier = Modifier.fillMaxWidth().testTag("auth-password"),
             enabled = !pending,
             visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             singleLine = true,
         )
         if (creatingAccount) {

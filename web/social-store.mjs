@@ -151,9 +151,11 @@ export function socialStore(db, sdk, uid) {
     removeFriend: (id) => sdk.deleteDoc(friendship(id)),
     updateProfile(nick, bodyPublic, avatar) {
       return tx(async (t) => {
+        // null: the control was not touched, so keep whatever another device saved.
+        const visible = bodyPublic ?? (await t.get(directory())).data()?.bodyPublic === true;
         t.set(profile(), { nick, ...(avatar ? { photoGeneration: avatar.generation } : {}) }, { merge: true });
         if (avatar) t.set(doc("avatars", uid), avatar);
-        t.set(directory(), directoryData(nick, bodyPublic));
+        t.set(directory(), directoryData(nick, visible));
       });
     },
     createGroup(name, timeZone) {

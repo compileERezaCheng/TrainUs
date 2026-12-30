@@ -340,7 +340,27 @@ private fun GroupInformation(
         }
 
         (memberError ?: error ?: leaveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        OutlinedButton(enabled = !leaving && !memberPending, onClick = onLeave) { Text(stringResource(R.string.leave_group)) }
+        var confirmLeave by remember { mutableStateOf(false) }
+        OutlinedButton(enabled = !leaving && !memberPending, onClick = { confirmLeave = true }) {
+            Text(stringResource(R.string.leave_group))
+        }
+        if (confirmLeave) {
+            AlertDialog(
+                onDismissRequest = { confirmLeave = false },
+                title = { Text(stringResource(R.string.leave_group)) },
+                text = {
+                    Text(stringResource(
+                        if (group.memberCount == 1) R.string.leave_group_confirm_last else R.string.leave_group_confirm,
+                    ))
+                },
+                confirmButton = {
+                    TextButton(onClick = { confirmLeave = false; onLeave() }, modifier = Modifier.testTag("confirm-leave-group")) {
+                        Text(stringResource(R.string.leave_group))
+                    }
+                },
+                dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
     }
 
     memberAction?.takeIf { isAdmin }?.let { (member, action) ->

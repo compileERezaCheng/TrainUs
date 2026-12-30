@@ -52,6 +52,10 @@ import com.compileerezacheng.trainus.domain.isValidNick
 import com.compileerezacheng.trainus.ui.auth.AuthScreen
 import com.compileerezacheng.trainus.ui.body.BodyScreen
 import com.compileerezacheng.trainus.ui.body.readBodyFigure
+import com.compileerezacheng.trainus.ui.body.isBodyFigurePending
+import com.compileerezacheng.trainus.ui.body.markBodyFigurePublished
+import com.compileerezacheng.trainus.ui.body.BodyFigure
+import com.compileerezacheng.trainus.domain.mergeRanks
 import com.compileerezacheng.trainus.ui.body.saveBodyFigure
 import com.compileerezacheng.trainus.ui.groups.GroupDetailScreen
 import com.compileerezacheng.trainus.ui.groups.GroupInviteDialog
@@ -70,6 +74,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -272,7 +277,13 @@ private fun AppShell(
     }.collectAsState(SocialListState(loading = true))
     val retentionDays by remember(social) { social.observeChatRetentionDays() }.collectAsState(7)
     var knownIncomingRequestIds by remember(profile.uid) { mutableStateOf<Set<String>?>(null) }
-    var figure by remember(profile.uid) { mutableStateOf(context.readBodyFigure(profile.uid)) }
+    var localFigure by remember(profile.uid) { mutableStateOf(context.readBodyFigure(profile.uid)) }
+    var figurePending by remember(profile.uid) { mutableStateOf(context.isBodyFigurePending(profile.uid)) }
+    val syncedBody by remember(profile.uid, social) { social.observeBodyProfile(profile.uid) }.collectAsState(null)
+    val figure = localFigure.takeIf { figurePending }
+        ?: BodyFigure.entries.firstOrNull { it.name == syncedBody?.figure }
+        ?: localFigure
+        ?: BodyFigure.MALE
     var rankRevision by remember(profile.uid) { mutableStateOf(0) }
     var friendRetry by remember(profile.uid) { mutableStateOf(0) }
     var ranks by remember(profile.uid) { mutableStateOf<Map<MuscleGroup, MuscleRank>?>(null) }
@@ -354,8 +365,7 @@ private fun AppShell(
             }
         }
     }
-    val syncedBody by remember(profile.uid, social) { social.observeBodyProfile(profile.uid) }.collectAsState(null)
-    val ownBody = SharedBodyProfile(figure.name, ranks ?: syncedBody?.ranks.orEmpty())
+    val ownBody = SharedBodyProfile(figure.name, mergeRanks(syncedBody?.ranks.orEmpty(), ranks.orEmpty()))
 
     LaunchedEffect(profile.uid, profileReady, profile.nick, profile.photoGeneration, friendRetry) {
         if (profileReady) {
@@ -382,14 +392,22 @@ private fun AppShell(
             Log.w("TrainUsApp", "Could not read the user's body ranks", failure)
         }
     }
-    LaunchedEffect(profile.uid, profileReady, loadedRanks, figure, ranks) {
+    var publishRetry by remember(profile.uid) { mutableStateOf(0) }
+    LaunchedEffect(profile.uid, profileReady, loadedRanks, localFigure, figurePending, ranks, publishRetry) {
         if (profileReady && loadedRanks) {
             try {
-                social.publishBodyProfile(profile.uid, figure.name, ranks)
+                val sent = localFigure
+                social.publishBodyProfile(profile.uid, sent?.name.takeIf { figurePending }, ranks, sent?.name)
+                if (figurePending && localFigure == sent) {
+                    context.markBodyFigurePublished(profile.uid)
+                    figurePending = false
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 Log.w("TrainUsApp", "Could not share the user's body ranks", failure)
+                delay(30_000)
+                publishRetry++
             }
         }
     }
@@ -451,7 +469,8 @@ private fun AppShell(
                                 onNotificationPreferencesChange = ::updateNotificationPreferences,
                                 onFigureChange = {
                                     context.saveBodyFigure(profile.uid, it)
-                                    figure = it
+                                    localFigure = it
+                                    figurePending = true
                                 },
                                 blackTheme = blackTheme,
                                 onBlackThemeChange = onBlackThemeChange,

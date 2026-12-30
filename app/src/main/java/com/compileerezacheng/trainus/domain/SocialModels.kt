@@ -19,6 +19,7 @@ data class GroupSummary(
     val photoPath: String? = null,
     val photoGeneration: String? = null,
     val adminIds: List<String> = emptyList(),
+    val memberCount: Int = 0,
 ) {
     fun isAdmin(uid: String): Boolean = uid == ownerUid || uid in adminIds
 }

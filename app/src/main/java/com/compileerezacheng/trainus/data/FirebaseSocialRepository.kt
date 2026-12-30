@@ -5,6 +5,7 @@ import android.net.Uri
 import com.compileerezacheng.trainus.domain.AccountProfile
 import com.compileerezacheng.trainus.domain.Friendship
 import com.compileerezacheng.trainus.domain.GroupInviteCode
+import com.compileerezacheng.trainus.domain.mergeRanks
 import com.compileerezacheng.trainus.R
 import com.compileerezacheng.trainus.domain.GroupMember
 import com.compileerezacheng.trainus.domain.GroupMessage
@@ -14,6 +15,7 @@ import com.compileerezacheng.trainus.domain.MuscleRank
 import com.compileerezacheng.trainus.domain.SharedBodyProfile
 import com.compileerezacheng.trainus.domain.defaultChatRetentionDays
 import com.compileerezacheng.trainus.domain.isValidNick
+import com.compileerezacheng.trainus.domain.mergeRanks
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
@@ -31,6 +33,10 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -49,6 +55,8 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.transformLatest
 
 @OptIn(ExperimentalCoroutinesApi::class)
+private val bodyWrites = Mutex()
+
 internal class FirebaseSocialRepository(
     context: Context,
     private val db: FirebaseFirestore = FirebaseFirestore.getInstance(),
@@ -346,19 +354,31 @@ internal class FirebaseSocialRepository(
         }
         .catch { emit(null) }.distinctUntilChanged()
 
-    suspend fun publishBodyProfile(uid: String, figure: String, ranks: Map<MuscleGroup, MuscleRank>?) {
-        val ref = bodyProfile(uid)
-        db.runTransaction { transaction ->
-            val saved = transaction.get(ref)
-            val previous = saved.toBodyProfile()
-            val updated = SharedBodyProfile(figure, ranks ?: previous.ranks)
-            if (!saved.exists() || previous != updated) {
-                transaction.set(ref, mapOf(
-                    "figure" to updated.figure,
-                    "ranks" to updated.ranks.mapKeys { it.key.name }.mapValues { it.value.name },
-                ))
-            }
-        }.awaitResult()
+    suspend fun publishBodyProfile(
+        uid: String, figure: String?, ranks: Map<MuscleGroup, MuscleRank>?, localFigure: String? = null,
+    ) = bodyWrites.withLock {
+        // A cancelled caller cannot stop the transaction, so keep the lock until it ends.
+        withContext(NonCancellable) {
+            val ref = bodyProfile(uid)
+            db.runTransaction { transaction ->
+                val saved = transaction.get(ref)
+                val previous = saved.toBodyProfile()
+                // Accounts that only used the website have their figure here until a shared profile exists.
+                val webFigure = if (saved.exists()) null
+                    else transaction.get(db.collection("webAccounts").document(uid)).getString("bodyFigure")
+                val updated = SharedBodyProfile(
+                    figure ?: saved.getString("figure") ?: webFigure ?: localFigure ?: "MALE",
+                    mergeRanks(previous.ranks, ranks.orEmpty()),
+                )
+                val nothingToShare = figure == null && webFigure == null && localFigure == null && ranks == null
+                if (if (saved.exists()) previous != updated else !nothingToShare) {
+                    transaction.set(ref, mapOf(
+                        "figure" to updated.figure,
+                        "ranks" to updated.ranks.mapKeys { it.key.name }.mapValues { it.value.name },
+                    ))
+                }
+            }.awaitResult()
+        }
     }
 
     fun observeFriendships(uid: String): Flow<SocialListState<Friendship>> = callbackFlow {
@@ -584,6 +604,7 @@ internal class FirebaseSocialRepository(
             id, getString("name").orEmpty(), getString("ownerUid").orEmpty(),
             getString("timeZone") ?: "Europe/Lisbon", "groups/$id/assets/avatar".takeIf { generation != null }, generation,
             adminIds = ids("adminIds"),
+            memberCount = ids("memberIds").size,
         )
     }
 

@@ -351,7 +351,7 @@ test("cleans expired chat days while protecting recent messages and other groups
   await assert.rejects(getDocFromServer(expired), denied);
   await assert.rejects(getDocsFromServer(query(list, limit(50))), denied);
   assert.equal((await getDocsFromServer(query(list,
-    where("createdAt", ">=", Timestamp.fromMillis(midnight - 6 * day)), orderBy("createdAt", "desc"), limit(50),
+    where("createdAt", ">=", new Date(midnight - 6 * day)), orderBy("createdAt", "desc"), limit(50),
   ))).size, 2);
   await assert.rejects(deleteDoc(doc(outsider.db, ...messages, expiredId)), denied);
   await assert.rejects(deleteDoc(recent), denied);
