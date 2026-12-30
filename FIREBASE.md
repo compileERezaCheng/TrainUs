@@ -1,6 +1,6 @@
 # Firebase Spark setup
 
-Both Android builds read the registered Android client from `app/google-services.json`. The current file selects `train-us-beta`. Debug builds can instead use the local `demo-trainus` project with `-PtrainusFirebaseEmulators=true`. From `functions/`, use Node 22 and run `npm install` followed by `npm test` to run the backend integration suite.
+Android and web builds read the Firebase configuration from the ignored root `.env` file. Copy `.env.example` to `.env` and fill it with the values from the Firebase console (**Project settings → Your apps**). Without it the Android build uses the local `demo-trainus` project and the web build has sign-in disabled. Debug builds can instead use the local `demo-trainus` project with `-PtrainusFirebaseEmulators=true`. From `functions/`, use Node 22 and run `npm install` followed by `npm test` to run the backend integration suite.
 
 The app uses Email/Password Authentication and Cloud Firestore. The Firestore rules enforce group membership, the three-group limit, group edits, invites, and message authorship. Profile and group avatars are compressed to at most 64 KiB and stored in separate Firestore documents.
 
@@ -36,14 +36,7 @@ Publish `firestore.rules` under **Firestore Database → Regras** in the Firebas
 .\functions\node_modules\.bin\firebase.cmd deploy --project train-us-beta --only firestore:rules
 ```
 
-The app reads its options from `google-services.json` at build time and initializes Firebase from those options. The ignored root `local.properties` file can override the client configuration for a different project.
-
-```properties
-trainusFirebaseProjectId=your-project-id
-trainusFirebaseAppId=your-android-app-id
-trainusFirebaseApiKey=your-api-key
-trainusFirebaseEmulators=false
-```
+The app reads its options from `.env` at build time and initializes Firebase from those options. `google-services.json` is not used.
 
 Group administrators can create, share and revoke a 24-character invite code from the group details. The code expires seven days after creation, and removing a member revokes the active code. Enter a shared code under **Grupos → Entrar por código**. Codes from earlier releases expire when the updated rules are published, so Android users need version 0.1.4 or newer to join by code.
 
@@ -57,24 +50,14 @@ The web app merges completed workouts already saved for the signed-in UID into F
 
 To enable web sign-in:
 
-1. In Firebase Console, open project `train-us-beta` → **Project settings** → **Your apps** → **Add app** → **Web**. Register TrainUs and copy the generated `apiKey`, `authDomain`, `projectId` and `appId` into `web/firebase-config.local.mjs`:
-
-   ```js
-   export const firebaseConfig = {
-     apiKey: "...",
-     authDomain: "...",
-     projectId: "train-us-beta",
-     appId: "...",
-   };
-   export const authEmulatorUrl = null;
-   ```
+1. In Firebase Console, open project `train-us-beta` → **Project settings** → **Your apps** → **Add app** → **Web**. Register TrainUs and copy the generated values into `.env`: `apiKey` to `TRAINUS_FIREBASE_WEB_API_KEY`, `appId` to `TRAINUS_FIREBASE_WEB_APP_ID`, `authDomain` to `TRAINUS_FIREBASE_AUTH_DOMAIN` and `projectId` to `TRAINUS_FIREBASE_PROJECT_ID`.
 
 2. In **Authentication** → **Sign-in method**, enable **Email/Password**.
 3. In **Authentication** → **Settings** → **Authorized domains**, add `localhost` for local browser testing and the hostname where the web app will eventually run. Firebase projects created after April 28, 2025 may not include `localhost` by default.
 4. Publish the updated Firestore rules before testing sync against `train-us-beta`. From the repository root, run `.\functions\node_modules\.bin\firebase.cmd deploy --only firestore:rules --project train-us-beta`.
-5. From `web/`, run `npm.cmd run build` and serve `web/dist/`. The build copies the ignored local config into the ignored `dist/` folder. Without it, the sign-in screen shows that configuration is required.
+5. From `web/`, run `npm.cmd run build` and serve `web/dist/`. The build writes these values into the ignored `dist/` folder. Without it, the sign-in screen shows that configuration is required.
 
-Keep `web/firebase-config.local.mjs` out of Git. For local sign-in and sync testing, set `projectId` to `demo-trainus`, use a placeholder API key and `authDomain: "localhost"`, and set `authEmulatorUrl` to `"http://127.0.0.1:9099"`. The web app then uses Firestore Emulator on port 8080 at the same host. Start both emulators from `functions/` with `.\node_modules\.bin\firebase.cmd --config ..\firebase.json emulators:start --project demo-trainus --only auth,firestore`. The integration suite from `functions/` uses `npm.cmd test`.
+For local sign-in and sync testing, set in `.env`: `TRAINUS_FIREBASE_PROJECT_ID=demo-trainus`, a placeholder `TRAINUS_FIREBASE_WEB_API_KEY`, `TRAINUS_FIREBASE_AUTH_DOMAIN=localhost` and `TRAINUS_AUTH_EMULATOR_URL=http://127.0.0.1:9099`. The web app then uses Firestore Emulator on port 8080 at the same host. Start both emulators from `functions/` with `.\node_modules\.bin\firebase.cmd --config ..\firebase.json emulators:start --project demo-trainus --only auth,firestore`. The integration suite from `functions/` uses `npm.cmd test`.
 
 To try a hosted build on a phone, create a preview URL from the root with `.\functions\node_modules\.bin\firebase.cmd hosting:channel:deploy teste --project train-us-beta`. The preview uses the Firebase project selected in its web configuration.
 

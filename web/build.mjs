@@ -1,6 +1,7 @@
+import { parseEnv } from "node:util";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { access, copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CATALOG } from "./model.mjs";
@@ -14,7 +15,7 @@ const sourceFiles = ["index.html", "styles.css", "app.mjs", "account-store.mjs",
 const androidAssets = path.join(projectDir, "app/src/main/res/drawable-nodpi");
 const androidVectors = path.join(projectDir, "app/src/main/res/drawable");
 const regionSource = path.join(projectDir, "app/src/main/java/com/compileerezacheng/trainus/ui/body/BodyMuscleRegions.kt");
-const localFirebaseConfig = path.join(webDir, "firebase-config.local.mjs");
+const envFile = path.join(projectDir, ".env");
 
 function parenthesized(source, start) {
   let depth = 0;
@@ -70,11 +71,19 @@ await mkdir(path.join(outputDir, "assets"), { recursive: true });
 for (const file of sourceFiles) await copyFile(path.join(webDir, file), path.join(outputDir, file));
 const appIcons = ["icon-32.png", "icon-180.png", "icon-192.png", "icon-512.png"];
 for (const file of appIcons) await copyFile(path.join(webDir, "assets", file), path.join(outputDir, "assets", file));
-if (await access(localFirebaseConfig).then(() => true, () => false)) {
-  await copyFile(localFirebaseConfig, path.join(outputDir, "firebase-config.mjs"));
-} else {
-  await writeFile(path.join(outputDir, "firebase-config.mjs"), "export const firebaseConfig = null;\nexport const authEmulatorUrl = null;\n");
-}
+const env = parseEnv(await readFile(envFile, "utf8").catch((error) => {
+  if (error.code === "ENOENT") return "";
+  throw error;
+}));
+const firebaseConfig = env.TRAINUS_FIREBASE_WEB_API_KEY ? {
+  apiKey: env.TRAINUS_FIREBASE_WEB_API_KEY,
+  authDomain: env.TRAINUS_FIREBASE_AUTH_DOMAIN,
+  projectId: env.TRAINUS_FIREBASE_PROJECT_ID,
+  appId: env.TRAINUS_FIREBASE_WEB_APP_ID,
+} : null;
+await writeFile(path.join(outputDir, "firebase-config.mjs"),
+  "export const firebaseConfig = " + JSON.stringify(firebaseConfig) + ";\n" +
+  "export const authEmulatorUrl = " + JSON.stringify(env.TRAINUS_AUTH_EMULATOR_URL || null) + ";\n");
 await writeFile(path.join(outputDir, "body-regions.json"), JSON.stringify(bodyRegions));
 
 const artwork = (await readdir(androidAssets)).filter((name) =>

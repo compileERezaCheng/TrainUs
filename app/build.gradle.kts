@@ -1,5 +1,4 @@
 import java.util.Properties
-import groovy.json.JsonSlurper
 
 plugins {
     alias(libs.plugins.android.application)
@@ -7,30 +6,21 @@ plugins {
 
 }
 
-val firebaseProperties = Properties().apply {
-    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+val env = Properties().apply {
+    rootProject.file(".env").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
-fun firebaseProperty(name: String, default: String) = firebaseProperties.getProperty(name, default)
+fun envValue(name: String, default: String) = env.getProperty("TRAINUS_$name")?.trim()?.ifEmpty { null } ?: default
 fun quoteBuildConfig(value: String) = "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 val packageName = "com.compileerezacheng.trainus"
-val googleServices = file("google-services.json").takeIf { it.isFile }?.let { JsonSlurper().parse(it) as Map<*, *> }
-val firebaseProject = googleServices?.get("project_info") as? Map<*, *>
-val firebaseClient = (googleServices?.get("client") as? List<*>).orEmpty()
-    .filterIsInstance<Map<*, *>>().firstOrNull { client ->
-        val info = client["client_info"] as? Map<*, *>
-        (info?.get("android_client_info") as? Map<*, *>)?.get("package_name") == packageName
-    }
-check(googleServices == null || firebaseClient != null) { "google-services.json has no client for $packageName." }
 val demoProject = "demo-trainus"
 val demoAppId = "1:1234567890:android:1234567890abcdef"
 val demoKey = "A" + "0".repeat(38)
-val firebaseProjectId = firebaseProperty("trainusFirebaseProjectId", firebaseProject?.get("project_id") as? String ?: demoProject)
-val firebaseAppId = firebaseProperty("trainusFirebaseAppId", (firebaseClient?.get("client_info") as? Map<*, *>)?.get("mobilesdk_app_id") as? String ?: demoAppId)
-val firebaseSenderId = firebaseProperty("trainusFirebaseSenderId", firebaseAppId.split(':').getOrElse(1) { "" })
-val firebaseKey = firebaseProperty("trainusFirebaseApiKey", (firebaseClient?.get("api_key") as? List<*>).orEmpty()
-    .filterIsInstance<Map<*, *>>().firstOrNull()?.get("current_key") as? String ?: demoKey)
+val firebaseProjectId = envValue("FIREBASE_PROJECT_ID", demoProject)
+val firebaseAppId = envValue("FIREBASE_ANDROID_APP_ID", demoAppId)
+val firebaseSenderId = firebaseAppId.split(':').getOrElse(1) { "" }
+val firebaseKey = envValue("FIREBASE_ANDROID_API_KEY", demoKey)
 val debugUsesEmulators = providers.gradleProperty("trainusFirebaseEmulators")
-    .orElse(firebaseProperty("trainusFirebaseEmulators", (firebaseProjectId == demoProject).toString()))
+    .orElse(envValue("FIREBASE_EMULATORS", (firebaseProjectId == demoProject).toString()))
     .get().toBooleanStrict()
 
 android {

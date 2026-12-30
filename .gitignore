@@ -21,3 +21,7 @@ local.properties
 *.apk
 *.aab
 /web/CONTEXTO_CONTINUACAO.md
+
+# Configuração local com chaves (não versionar)
+/.env
+/app/google-services.json
