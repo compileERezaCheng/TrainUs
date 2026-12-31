@@ -29,6 +29,14 @@ class FakeWorkoutRepository : WorkoutRepository {
         updated
     }
 
+    override suspend fun updateActiveSets(
+        userId: String,
+        workoutId: String,
+        sets: List<ExerciseSet>,
+    ): WorkoutSession = synchronized(lock) {
+        requireActiveWorkout(userId, workoutId).withSets(sets).also { activeWorkouts[userId] = it }
+    }
+
     override suspend fun completeWorkout(userId: String, workoutId: String): CompletedWorkout =
         synchronized(lock) {
             history[userId]?.get(workoutId)?.let { return@synchronized it }

@@ -21,7 +21,7 @@ Android · Kotlin · Jetpack Compose | WebApp beta
 | **Amigos** | Procurar por nick ou UID, aceitar pedidos e comparar os ranks quando o perfil os disponibiliza. |
 
 <p align="center">
-  <img src="app/src/main/res/drawable-nodpi/exercise_bench_press.jpg" alt="Ilustração do exercício de supino" width="270">
+  <img src="web/assets/exercise_bench_press.svg" alt="Ilustração do exercício de supino" width="270">
   <img src="app/src/main/res/drawable-nodpi/anatomy_male_front.png" alt="Figura anatómica usada no mapa muscular" width="150">
 </p>
 

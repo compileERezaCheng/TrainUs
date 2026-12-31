@@ -42,9 +42,21 @@ internal class LocalWorkoutRepository(
         userId: String,
         workoutId: String,
         exerciseSet: ExerciseSet,
+    ): WorkoutSession = changeActiveWorkout(userId, workoutId) { it.recordSet(exerciseSet) }
+
+    override suspend fun updateActiveSets(
+        userId: String,
+        workoutId: String,
+        sets: List<ExerciseSet>,
+    ): WorkoutSession = changeActiveWorkout(userId, workoutId) { it.withSets(sets) }
+
+    private suspend fun changeActiveWorkout(
+        userId: String,
+        workoutId: String,
+        change: (WorkoutSession) -> WorkoutSession,
     ): WorkoutSession = database {
         transaction {
-            val updated = requireActiveWorkout(userId, workoutId).recordSet(exerciseSet)
+            val updated = change(requireActiveWorkout(userId, workoutId))
             execSQL(
                 "UPDATE workouts SET recorded_sets = ? WHERE id = ? AND user_id = ?",
                 arrayOf(encodeSets(updated.sets), workoutId, userId),

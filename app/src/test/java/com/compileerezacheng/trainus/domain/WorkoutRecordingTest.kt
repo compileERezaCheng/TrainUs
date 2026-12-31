@@ -65,6 +65,19 @@ class WorkoutRecordingTest {
     }
 
     @Test
+    fun replacesTheActiveSetsOnlyForTheMatchingWorkout() = runBlocking {
+        val workout = repository.startOrResumeWorkout(user)
+        repository.recordSet(user.id, workout.id, exerciseSet)
+        val edited = exerciseSet.copy(weightKg = 12.5)
+
+        assertEquals(listOf(edited), repository.updateActiveSets(user.id, workout.id, listOf(edited)).sets)
+        assertTrue(runCatching { repository.updateActiveSets("rui", workout.id, emptyList()) }
+            .exceptionOrNull() is IllegalStateException)
+        assertEquals(listOf(edited), repository.getActiveWorkout(user.id)?.sets)
+        assertTrue(repository.updateActiveSets(user.id, workout.id, emptyList()).sets.isEmpty())
+    }
+
+    @Test
     fun keepsTheEmptyWorkoutActiveWhenCompletionFails() = runBlocking {
         val workout = repository.startOrResumeWorkout(user)
 

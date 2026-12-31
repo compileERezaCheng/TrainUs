@@ -16,6 +16,13 @@ interface WorkoutRepository {
     suspend fun recordSet(userId: String, workoutId: String, exerciseSet: ExerciseSet): WorkoutSession
 
     /**
+     * Replaces the active workout's sets, which may leave it empty.
+     *
+     * @throws IllegalStateException if the specified workout is no longer active for the user or never was.
+     */
+    suspend fun updateActiveSets(userId: String, workoutId: String, sets: List<ExerciseSet>): WorkoutSession
+
+    /**
      * Moves the workout to history. Repeating completion for the same user and workout returns
      * the existing record.
      *

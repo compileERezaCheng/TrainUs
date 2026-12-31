@@ -203,11 +203,6 @@
     <string name="invalid_repetitions">Introduz um número inteiro maior que zero.</string>
     <string name="invalid_weight">Introduz uma carga válida igual ou superior a 0 kg.</string>
     <string name="add_set">Adicionar série</string>
-    <string name="recorded_sets">Séries registadas</string>
-    <plurals name="workout_set">
-        <item quantity="one">%1$s: %2$d repetição · %3$s kg</item>
-        <item quantity="other">%1$s: %2$d repetições · %3$s kg</item>
-    </plurals>
     <plurals name="history_set">
         <item quantity="one">Série %1$d · %2$d repetição · %3$s kg</item>
         <item quantity="other">Série %1$d · %2$d repetições · %3$s kg</item>

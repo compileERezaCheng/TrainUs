@@ -203,11 +203,6 @@
     <string name="invalid_repetitions">Enter a whole number greater than zero.</string>
     <string name="invalid_weight">Enter a valid weight of 0 kg or more.</string>
     <string name="add_set">Add set</string>
-    <string name="recorded_sets">Recorded sets</string>
-    <plurals name="workout_set">
-        <item quantity="one">%1$s: %2$d rep · %3$s kg</item>
-        <item quantity="other">%1$s: %2$d reps · %3$s kg</item>
-    </plurals>
     <plurals name="history_set">
         <item quantity="one">Set %1$d · %2$d rep · %3$s kg</item>
         <item quantity="other">Set %1$d · %2$d reps · %3$s kg</item>

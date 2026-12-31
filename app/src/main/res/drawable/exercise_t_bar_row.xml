@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="128dp" android:height="128dp"
+    android:viewportWidth="128" android:viewportHeight="128">
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M30 66C28 49 48 42 70 33Q90 31 85 48Q82 55 57 64L45 73Q62 82 56 93L47 112Q65 117 61 121H34L42 91Q26 79 30 66Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M76.85 34.42Q81.68 32.04 82.8 26.32C89.12 11.82 103.91 23.79 96.55 31.97L94.69 37.02L92.53 36.43Q89.19 40.14 86.96 38.14L85.4 35.38Q81.98 37.69 83.02 44.01L73.43 36.72L76.85 34.42Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M67 46C67 49.31 69.69 52 73 52C76.31 52 79 49.31 79 46C79 42.69 76.31 40 73 40C69.69 40 67 42.69 67 46Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M77.94 49.4Q73.71 57.33 65.3 64.27L58.7 59.73Q63.38 47.63 68.06 42.6L77.94 49.4Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M58 62C58 64.21 59.79 66 62 66C64.21 66 66 64.21 66 62C66 59.79 64.21 58 62 58C59.79 58 58 59.79 58 62Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M64.83 59.17Q74.77 64.87 81.12 76.88L76.88 81.12Q63 72.9 59.17 64.83L64.83 59.17Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M75 79C75 81.21 76.79 83 79 83C81.21 83 83 81.21 83 79C83 76.79 81.21 75 79 75C76.79 75 75 76.79 75 79Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M7.66 114.32 87.66 74.32 90.34 79.68 10.34 119.68 7.66 114.32Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M6 117C6 118.66 7.34 120 9 120C10.66 120 12 118.66 12 117C12 115.34 10.66 114 9 114C7.34 114 6 115.34 6 117Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M86 77C86 78.66 87.34 80 89 80C90.66 80 92 78.66 92 77C92 75.34 90.66 74 89 74C87.34 74 86 75.34 86 77Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M83 73C83 81.28 89.72 88 98 88C106.28 88 113 81.28 113 73C113 64.72 106.28 58 98 58C89.72 58 83 64.72 83 73ZM94 73C94 75.21 95.79 77 98 77C100.21 77 102 75.21 102 73C102 70.79 100.21 69 98 69C95.79 69 94 70.79 94 73Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M73.01 66.52 87.01 85.52 82.99 88.48 68.99 69.48 73.01 66.52Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M68.5 68C68.5 69.38 69.62 70.5 71 70.5C72.38 70.5 73.5 69.38 73.5 68C73.5 66.62 72.38 65.5 71 65.5C69.62 65.5 68.5 66.62 68.5 68Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M82.5 87C82.5 88.38 83.62 89.5 85 89.5C86.38 89.5 87.5 88.38 87.5 87C87.5 85.62 86.38 84.5 85 84.5C83.62 84.5 82.5 85.62 82.5 87Z" />
+</vector>

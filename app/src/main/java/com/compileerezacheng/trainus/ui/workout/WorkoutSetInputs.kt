@@ -57,30 +57,30 @@ internal fun WorkoutSetInputs(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             NumberControl(
-                label = stringResource(R.string.repetitions),
-                value = repetitionsText,
-                testTag = "${prefix}repetitions$suffix",
-                enabled = enabled,
-                invalid = repetitionsError,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
-                onValueChange = onRepetitionsChange,
-                decrease = repetitions?.takeIf { it > 1 }?.let { { onRepetitionsChange((it - 1).toString()) } },
-                increase = if (repetitions == Int.MAX_VALUE) null
-                else ({ onRepetitionsChange(((repetitions ?: 0) + 1).toString()) }),
-                modifier = Modifier.weight(1f),
-            )
-            NumberControl(
                 label = stringResource(R.string.weight_kg),
                 value = weightText,
                 testTag = "${prefix}weight$suffix",
                 enabled = enabled,
                 invalid = weightError,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                 onValueChange = onWeightChange,
                 decrease = weight?.takeIf { it > 0 }?.let {
                     { onWeightChange(formatWeight((it - 2.5).coerceAtLeast(0.0), locale)) }
                 },
                 increase = { onWeightChange(formatWeight((weight ?: 0.0) + 2.5, locale)) },
+                modifier = Modifier.weight(1f),
+            )
+            NumberControl(
+                label = stringResource(R.string.repetitions),
+                value = repetitionsText,
+                testTag = "${prefix}repetitions$suffix",
+                enabled = enabled,
+                invalid = repetitionsError,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                onValueChange = onRepetitionsChange,
+                decrease = repetitions?.takeIf { it > 1 }?.let { { onRepetitionsChange((it - 1).toString()) } },
+                increase = if (repetitions == Int.MAX_VALUE) null
+                else ({ onRepetitionsChange(((repetitions ?: 0) + 1).toString()) }),
                 modifier = Modifier.weight(1f),
             )
         }

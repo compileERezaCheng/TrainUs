@@ -3,10 +3,9 @@ package com.compileerezacheng.trainus
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,7 +13,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.core.app.ActivityScenario
@@ -56,11 +54,11 @@ class WorkoutFlowTest {
         openWorkoutScreen().use {
             waitForStartWorkout()
             compose.onNodeWithContentDescription("Iniciar treino").performClick()
+            pickExercise("bench-press")
             waitForText("Treino em curso")
             compose.onNodeWithText("Concluir treino").assertIsNotEnabled()
+            compose.onNodeWithText("Ainda sem registos").assertExists()
 
-            chooseExercise("Supino")
-            compose.onNodeWithTag("active-exercise-image", useUnmergedTree = true).assertExists()
             compose.onNodeWithTag("repetitions-increase").performClick()
             compose.onNodeWithTag("weight-increase").performClick()
             assertFieldValue("repetitions", "1")
@@ -68,30 +66,46 @@ class WorkoutFlowTest {
             enterSet("0", "-1")
             compose.onNodeWithText("Introduz um número inteiro maior que zero.").assertExists()
             compose.onNodeWithText("Introduz uma carga válida igual ou superior a 0 kg.").assertExists()
-            compose.onNodeWithTag("repetitions").assertTextContains("0")
-            compose.onNodeWithTag("weight").assertTextContains("-1")
             enterSet("8", "42,5")
-            waitForText("Supino: 8 repetições · 42,5 kg")
+            waitForSaved("42,5 kg × 8")
+            waitForSaved("Registar série 2")
             assertFieldValue("repetitions", "8")
             assertFieldValue("weight", "42,5")
-            chooseExercise("Supino")
-            assertFieldValue("repetitions", "8")
-            assertFieldValue("weight", "42,5")
+            enterSet("10", "47,5")
+            waitForSaved("47,5 kg × 10")
+
+            // Correct the second set, then add one by mistake and delete it.
+            compose.onNodeWithText("47,5 kg × 10").performClick()
+            waitForText("Guardar série 2")
             enterSet("10", "45")
-            waitForText("Supino: 10 repetições · 45 kg")
-            assertFieldValue("repetitions", "10")
-            assertFieldValue("weight", "45")
-            chooseExercise("Agachamento")
+            waitForSaved("45 kg × 10")
+            compose.onNodeWithText("47,5 kg × 10").assertDoesNotExist()
+            enterSet("1", "99")
+            waitForSaved("99 kg × 1")
+            compose.onNodeWithText("99 kg × 1").performClick()
+            compose.onNodeWithTag("workouts").performScrollToNode(hasTestTag("delete-set"))
+            compose.onNodeWithTag("delete-set").performClick()
+            waitForSaved("Registar série 3")
+            compose.onNodeWithText("99 kg × 1").assertDoesNotExist()
+
+            compose.onNodeWithTag("workouts").performScrollToNode(hasTestTag("add-exercise"))
+            compose.onNodeWithTag("add-exercise").performClick()
+            pickExercise("squat")
+            waitForSaved("Registar série 1")
             assertFieldValue("repetitions", "")
             assertFieldValue("weight", "")
             enterSet("8", "80")
-            waitForText("Agachamento: 8 repetições · 80 kg")
+            waitForSaved("80 kg × 8")
+            compose.onNodeWithTag("workout-exercise-bench-press").performClick()
+            waitForSaved("Registar série 3")
+            assertFieldValue("weight", "45")
         }
 
         openWorkoutScreen().use {
-            waitForText("Supino: 8 repetições · 42,5 kg")
-            waitForText("Supino: 10 repetições · 45 kg")
-            waitForText("Agachamento: 8 repetições · 80 kg")
+            waitForSaved("80 kg × 8")
+            compose.onNodeWithTag("workout-exercise-bench-press").performClick()
+            waitForSaved("42,5 kg × 8")
+            waitForSaved("45 kg × 10")
             compose.onNodeWithText("Concluir treino").performClick()
             waitForStartWorkout()
 
@@ -131,22 +145,37 @@ class WorkoutFlowTest {
             waitForText("Peito: 100 pontos")
             compose.onNodeWithText("Quadríceps: 168 pontos").assertExists()
             compose.onNodeWithText("Tríceps: 0 pontos").assertExists()
+
+            // The next workout suggests the values from the last one.
+            compose.onNodeWithTag("tab-TRAINING").performClick()
+            waitForStartWorkout()
+            compose.onNodeWithContentDescription("Iniciar treino").performClick()
+            waitForText("Recentes")
+            pickExercise("bench-press")
+            waitForSaved("Última vez: 42,5 kg × 8 · 40 kg × 11")
+            assertFieldValue("repetitions", "8")
+            assertFieldValue("weight", "42,5")
         }
     }
 
     @Test
-    fun recordsAnExerciseFromTheMachineFilter() {
+    fun findsExercisesByFilterAndByNameWithoutAccents() {
         openWorkoutScreen().use {
             waitForStartWorkout()
             compose.onNodeWithContentDescription("Iniciar treino").performClick()
-            waitForText("Treino em curso")
-            compose.onNodeWithTag("exercise").performClick()
+            compose.onNodeWithTag("exercise-filters").performScrollToNode(hasTestTag("exercise-filter-machines"))
             compose.onNodeWithTag("exercise-filter-machines").performClick()
-            val option = "exercise-option-leg-curl"
-            compose.onNodeWithTag("exercise-picker").performScrollToNode(hasTestTag(option))
-            compose.onNodeWithTag(option).performClick()
+            compose.onNodeWithTag("exercise-picker").performScrollToNode(hasTestTag("exercise-option-leg-curl"))
+            compose.onNodeWithTag("exercise-search").performTextReplacement("triceps CORDA")
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasTestTag("exercise-option-leg-curl")).fetchSemanticsNodes().isEmpty()
+            }
+            compose.onNodeWithTag("exercise-option-rope-pushdown").assertExists()
+            compose.onNodeWithTag("exercise-option-single-arm-rope-pushdown").assertExists()
+            compose.onNodeWithTag("exercise-option-overhead-rope-extension").performClick()
+            waitForSaved("Registar série 1")
             enterSet("10", "20")
-            waitForText("Flexão de pernas na máquina: 10 repetições · 20 kg")
+            waitForSaved("20 kg × 10")
         }
     }
 
@@ -164,7 +193,8 @@ class WorkoutFlowTest {
         }
         assertEquals(first.id, repository.getActiveWorkout(user.id)?.id)
         repository.recordSet(user.id, first.id, firstSet)
-        repository.recordSet(user.id, first.id, secondSet)
+        repository.recordSet(user.id, first.id, firstSet)
+        repository.updateActiveSets(user.id, first.id, listOf(firstSet, secondSet))
 
         val reopened = LocalWorkoutRepository(context, databaseName)
         assertNull(reopened.getActiveWorkout(other.id))
@@ -190,14 +220,7 @@ class WorkoutFlowTest {
         }
     }
 
-    private fun chooseExercise(name: String) {
-        compose.onNodeWithTag("workouts").performScrollToNode(hasTestTag("exercise"))
-        compose.onNodeWithTag("exercise").performClick()
-        val id = when (name) {
-            "Supino" -> "bench-press"
-            "Agachamento" -> "squat"
-            else -> error("Unmapped test exercise: $name")
-        }
+    private fun pickExercise(id: String) {
         val option = "exercise-option-$id"
         compose.onNodeWithTag("exercise-picker").performScrollToNode(hasTestTag(option))
         compose.onNodeWithTag(option).performClick()
@@ -207,8 +230,16 @@ class WorkoutFlowTest {
         compose.onNodeWithTag("workouts").performScrollToNode(hasTestTag("repetitions"))
         compose.onNodeWithTag("repetitions").performTextReplacement(repetitions)
         compose.onNodeWithTag("weight").performTextReplacement(weight)
-        compose.onNodeWithTag("workouts").performScrollToNode(hasText("Adicionar série"))
-        compose.onNodeWithText("Adicionar série").performClick()
+        compose.onNodeWithTag("workouts").performScrollToNode(hasTestTag("save-set"))
+        compose.onNodeWithTag("save-set").performClick()
+    }
+
+    // The form is enabled again only after the save and its follow-up changes are done.
+    private fun waitForSaved(text: String) {
+        waitForText(text)
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodes(hasTestTag("save-set") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun waitForText(text: String) {

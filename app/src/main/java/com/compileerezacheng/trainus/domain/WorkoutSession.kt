@@ -10,6 +10,8 @@ class WorkoutSession internal constructor(
     fun recordSet(exerciseSet: ExerciseSet): WorkoutSession =
         WorkoutSession(id, userId, sets + exerciseSet)
 
+    fun withSets(sets: List<ExerciseSet>): WorkoutSession = WorkoutSession(id, userId, sets)
+
     fun complete(completedAtMillis: Long? = null): CompletedWorkout =
         CompletedWorkout(id, userId, sets, completedAtMillis)
 

@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="128dp" android:height="128dp"
+    android:viewportWidth="128" android:viewportHeight="128">
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M15 25 58 81H77V88H49L9 30L15 25Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M46 85H52V114H63V120H33V114H46V85Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M21 36Q32 26 42 37L66 66L95 72Q103 72 104 82L109 111Q124 115 121 120H100L92 86L52 80Q41 71 21 36ZM42 39Q45 44 39 61Q47 47 42 39Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M24.1 34.18Q24.02 30.57 18.69 28.2C7.39 19.02 21.56 7.88 27.87 16.89L32.37 19.84L31.31 21.8Q34.18 25.9 31.72 27.62L28.69 28.52Q30.16 32.37 35.98 31.96L28.36 38.52L24.1 34.18Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M28 40C28 43.31 30.69 46 34 46C37.31 46 40 43.31 40 40C40 36.69 37.31 34 34 34C30.69 34 28 36.69 28 40Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M30.29 35.28Q36.12 29.44 45.53 25.85L50.47 32.15Q43.22 41.65 37.71 44.72L30.29 35.28Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M44 29C44 31.21 45.79 33 48 33C50.21 33 52 31.21 52 29C52 26.79 50.21 25 48 25C45.79 25 44 26.79 44 29Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M45.17 26.17Q46.27 20.83 52.88 19.88L57.12 24.12Q55.4 31.5 50.83 31.83L45.17 26.17Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M51 22C51 24.21 52.79 26 55 26C57.21 26 59 24.21 59 22C59 19.79 57.21 18 55 18C52.79 18 51 19.79 51 22Z" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M48 17C48 24.18 53.82 30 61 30C68.18 30 74 24.18 74 17C74 9.82 68.18 4 61 4C53.82 4 48 9.82 48 17ZM57 17C57 19.21 58.79 21 61 21C63.21 21 65 19.21 65 17C65 14.79 63.21 13 61 13C58.79 13 57 14.79 57 17Z" />
+</vector>

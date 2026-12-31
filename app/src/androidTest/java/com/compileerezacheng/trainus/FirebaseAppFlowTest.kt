@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -132,13 +133,11 @@ class FirebaseAppFlowTest {
             waitForText("Não foi possível carregar os grupos. Os treinos guardados continuam disponíveis.")
             compose.onNodeWithTag("nav-TRAINING").performClick()
             waitForText("Treino em curso")
-            compose.onNodeWithTag("exercise").performClick()
-            compose.onNodeWithTag("exercise-option-bench-press").performClick()
             compose.onNodeWithTag("repetitions").performTextReplacement("10")
             compose.onNodeWithTag("weight").performTextReplacement("55")
-            compose.onNodeWithTag("workouts").performScrollToNode(hasText("Adicionar série"))
-            compose.onNodeWithText("Adicionar série").performClick()
-            waitForText("Supino: 10 repetições · 55 kg")
+            compose.onNodeWithTag("workouts").performScrollToNode(hasTestTag("save-set"))
+            compose.onNodeWithTag("save-set").performClick()
+            waitForText("55 kg × 10")
 
             runBlocking {
                 val history = workouts.getWorkoutHistory(uid)
