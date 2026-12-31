@@ -10,12 +10,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -23,7 +28,6 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,7 +69,9 @@ import com.compileerezacheng.trainus.domain.MuscleRankingEntry
 import com.compileerezacheng.trainus.domain.User
 import com.compileerezacheng.trainus.domain.WorkoutSession
 import com.compileerezacheng.trainus.domain.calculateMuscleRanking
+import com.compileerezacheng.trainus.domain.lastPulleyRatio
 import com.compileerezacheng.trainus.domain.repository.WorkoutRepository
+import com.compileerezacheng.trainus.domain.setsWithOtherRatio
 import com.compileerezacheng.trainus.ui.components.BackButton
 import com.compileerezacheng.trainus.ui.currentAppLocale
 import com.compileerezacheng.trainus.ui.formatWeight
@@ -270,6 +277,11 @@ private fun TrainingContent(
     var repetitionsDraft by rememberSaveable { mutableStateOf<String?>(null) }
     var weightDraft by rememberSaveable { mutableStateOf<String?>(null) }
     var submitted by rememberSaveable { mutableStateOf(false) }
+    // Answers waiting for a set logged with them. The key keeps them, even when restored, out of any other workout.
+    var chosenRatios by key(active?.id) { rememberSaveable { mutableStateOf(mapOf<String, Int>()) } }
+    var askPulley by key(active?.id) { rememberSaveable { mutableStateOf(false) } }
+    // The new ratio while asking if it also corrects the sets already logged.
+    var pendingRatio by key(active?.id) { rememberSaveable { mutableStateOf<Int?>(null) } }
 
     fun resetForm() {
         focusManager.clearFocus()
@@ -277,6 +289,8 @@ private fun TrainingContent(
         repetitionsDraft = null
         weightDraft = null
         submitted = false
+        askPulley = false
+        pendingRatio = null
     }
 
     fun openExercise(id: String) {
@@ -284,19 +298,19 @@ private fun TrainingContent(
         chosenExerciseId = id
     }
 
+    fun selectExercise(exercise: Exercise) {
+        if (active == null) onStart { openExercise(exercise.id) }
+        else openExercise(exercise.id)
+    }
+
     if (pickerOpen) {
         ExercisePicker(exercises, history, onDismiss = { pickerOpen = false }) { selected ->
-            if (active == null) onStart { openExercise(selected.id) }
-            else openExercise(selected.id)
+            selectExercise(selected)
             pickerOpen = false
         }
     }
     if (active == null) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            FilledIconButton(enabled = !pending, onClick = { pickerOpen = true }, modifier = Modifier.size(56.dp)) {
-                Icon(painterResource(R.drawable.ic_workout), contentDescription = stringResource(R.string.start_workout))
-            }
-        }
+        StartPage(exercises, history, enabled = !pending, onStart = { pickerOpen = true }, ::selectExercise, modifier)
         return
     }
 
@@ -307,8 +321,26 @@ private fun TrainingContent(
     val openSets = groups[openId].orEmpty()
     val edited = openSets.firstOrNull { it.index == editedIndex }
     val openPosition = groups.keys.indexOf(openId)
+    val ratio = when {
+        openId == null || !isCableExercise(openId) -> null
+        else -> chosenRatios[openId] ?: lastPulleyRatio(active.sets, openId)
+            ?: history.firstNotNullOfOrNull { lastPulleyRatio(it.sets, openId) }
+    }
+    val asking = openId != null && isCableExercise(openId) && edited == null && (ratio == null || askPulley)
 
-    LaunchedEffect(openId, openSets.size, edited?.index) {
+    fun applyPulley(id: String, chosen: Int) {
+        chosenRatios = chosenRatios + (id to chosen)
+        askPulley = false
+        pendingRatio = null
+    }
+
+    // The sets may have been corrected just before the screen was recreated, leaving nothing to ask.
+    LaunchedEffect(active.sets, pendingRatio) {
+        val chosen = pendingRatio
+        if (openId != null && chosen != null && setsWithOtherRatio(active.sets, openId, chosen).isEmpty()) applyPulley(openId, chosen)
+    }
+
+    LaunchedEffect(openId, openSets.size, edited?.index, asking, pendingRatio) {
         if (openPosition < 0) return@LaunchedEffect
         val item = openPosition + 1
         if (listState.layoutInfo.visibleItemsInfo.none { it.index == item }) listState.scrollToItem(item)
@@ -342,7 +374,7 @@ private fun TrainingContent(
                 val previous = lastSets(history, id)
                 val suggested = edited?.value ?: sets.lastOrNull()?.value ?: previous.firstOrNull()
                 val repetitionsText = repetitionsDraft ?: suggested?.repetitions?.toString().orEmpty()
-                val weightText = weightDraft ?: suggested?.let { formatWeight(it.weightKg, locale) }.orEmpty()
+                val weightText = weightDraft ?: suggested?.let { formatWeight(it.stackKg, locale) }.orEmpty()
                 Card(Modifier.fillMaxWidth().testTag("workout-exercise-$id")) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ExerciseHeading(
@@ -362,6 +394,35 @@ private fun TrainingContent(
                             Modifier.bringIntoViewRequester(setForm),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            val newRatio = pendingRatio
+                            if (asking && newRatio != null) {
+                                PulleyCorrection(
+                                    setsWithOtherRatio(active.sets, id, newRatio).size, !pending,
+                                    onAll = {
+                                        onUpdateSets(
+                                            active.sets.map { if (it.exercise.id == id) it.withPulleyRatio(newRatio) else it },
+                                        ) { applyPulley(id, newRatio) }
+                                    },
+                                    onNext = { applyPulley(id, newRatio) },
+                                    onCancel = {
+                                        askPulley = false
+                                        pendingRatio = null
+                                    },
+                                )
+                                return@Column
+                            }
+                            if (asking) {
+                                PulleyQuestion(
+                                    ratio, !pending,
+                                    onChoose = {
+                                        if (setsWithOtherRatio(active.sets, id, it).isEmpty()) applyPulley(id, it)
+                                        else pendingRatio = it
+                                    },
+                                    onCancel = if (ratio == null) null else ({ askPulley = false }),
+                                )
+                                return@Column
+                            }
+                            val setRatio = if (edited == null) ratio else edited.value.pulleyRatio
                             WorkoutSetInputs(
                                 repetitionsText = repetitionsText,
                                 weightText = weightText,
@@ -370,12 +431,22 @@ private fun TrainingContent(
                                 onRepetitionsChange = { repetitionsDraft = it },
                                 onWeightChange = { weightDraft = it },
                             )
+                            if (setRatio != null) {
+                                PulleySummary(
+                                    setRatio, weightText, !pending,
+                                    onChange = if (edited != null) null else ({
+                                        focusManager.clearFocus()
+                                        askPulley = true
+                                    }),
+                                )
+                            }
                             if (edited != null) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextButton(
                                         enabled = !pending,
                                         onClick = {
                                             onUpdateSets(active.sets.filterIndexed { index, _ -> index != edited.index }) {
+                                                if (ratio != null) chosenRatios = chosenRatios + (id to ratio)
                                                 openExercise(id)
                                             }
                                         },
@@ -395,9 +466,13 @@ private fun TrainingContent(
                                     if (repetitions == null || weight == null) {
                                         submitted = true
                                     } else if (edited == null) {
-                                        onAddSet(ExerciseSet(exercise, repetitions, weight)) { openExercise(id) }
+                                        val set = ExerciseSet(exercise, repetitions, weight / (setRatio ?: 1), setRatio)
+                                        onAddSet(set) {
+                                            chosenRatios = chosenRatios - id
+                                            openExercise(id)
+                                        }
                                     } else {
-                                        val set = edited.value.copy(repetitions = repetitions, weightKg = weight)
+                                        val set = edited.value.copy(repetitions = repetitions, weightKg = weight / (setRatio ?: 1))
                                         onUpdateSets(active.sets.mapIndexed { index, old -> if (index == edited.index) set else old }) {
                                             openExercise(id)
                                         }
@@ -441,8 +516,77 @@ private fun TrainingContent(
 }
 
 @Composable
+private fun StartPage(
+    exercises: List<Exercise>,
+    history: List<CompletedWorkout>,
+    enabled: Boolean,
+    onStart: () -> Unit,
+    onSelect: (Exercise) -> Unit,
+    modifier: Modifier,
+) {
+    val last = history.firstOrNull()
+    val recent = remember(history) { recentExerciseIds(history, 4) }
+        .mapNotNull { id -> exercises.firstOrNull { it.id == id } }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(300.dp),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.testTag("start-page"),
+    ) {
+        item(key = "start", span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(
+                    stringResource(R.string.ready_to_train),
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
+                if (last == null) {
+                    Text(stringResource(R.string.first_workout_help), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    exercises.firstOrNull { it.id == "bench-press" }?.let {
+                        ExerciseIllustration(it, Modifier.fillMaxWidth().height(200.dp))
+                    }
+                } else {
+                    LastWorkoutCard(last)
+                }
+                Button(
+                    enabled = enabled,
+                    onClick = onStart,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag("start-workout"),
+                ) {
+                    Icon(painterResource(R.drawable.ic_workout), contentDescription = null, Modifier.padding(end = 12.dp))
+                    Text(stringResource(R.string.start_workout), style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+        if (recent.isNotEmpty()) {
+            heading(R.string.start_with_recent)
+            items(recent, key = { it.id }) { ExerciseOption(it, history, onSelect, enabled) }
+        }
+    }
+}
+
+@Composable
+private fun LastWorkoutCard(workout: CompletedWorkout) {
+    val sets = pluralStringResource(R.plurals.body_series, workout.sets.size, workout.sets.size)
+    val names = workout.sets.map { it.exercise }.distinctBy { it.id }.map { localizedExerciseName(it) }
+    Card(Modifier.fillMaxWidth().testTag("last-workout")) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.last_workout), style = MaterialTheme.typography.titleMedium)
+            Text(
+                listOfNotNull(workoutDate(workout), sets).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(names.joinToString(", "), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
 private fun WorkoutSetRow(number: Int, set: ExerciseSet, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val load = if ((set.pulleyRatio ?: 1) > 1) realLoad(set.weightKg) + " · " else ""
     Surface(
         selected = selected,
         onClick = onClick,
@@ -460,7 +604,7 @@ private fun WorkoutSetRow(number: Int, set: ExerciseSet, selected: Boolean, enab
             Text("$number", color = colors.onSurfaceVariant)
             Text(setLabel(set), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             Text(
-                stringResource(R.string.edit_exercise),
+                load + stringResource(R.string.edit_exercise),
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,
             )
@@ -487,6 +631,7 @@ private fun HistoryContent(
         if (editingExerciseId != null && selectedWorkout.sets.any { it.exercise.id == editingExerciseId }) {
             WorkoutExerciseEditor(
                 workout = selectedWorkout,
+                history = history,
                 exerciseId = editingExerciseId,
                 pending = pending,
                 onSave = { onSaveWorkout(selectedWorkout.id, it) },
@@ -604,10 +749,15 @@ private fun HistoryDetail(
 }
 
 @Composable
+private fun workoutDate(workout: CompletedWorkout): String? = workout.completedAtMillis?.let {
+    DateFormat.getDateInstance(DateFormat.MEDIUM, currentAppLocale()).format(Date(it))
+}
+
+@Composable
 private fun WorkoutDate(workout: CompletedWorkout) {
-    workout.completedAtMillis?.let { timestamp ->
+    workoutDate(workout)?.let { date ->
         Text(
-            DateFormat.getDateInstance(DateFormat.MEDIUM, currentAppLocale()).format(Date(timestamp)),
+            date,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -634,15 +784,19 @@ private data class EditableSet(
     val repetitions: String,
     val weight: String,
     val originalIndex: Int? = null,
+    val pulleyRatio: Int? = null,
 )
 
 private val editableSetsSaver = listSaver<List<EditableSet>, Any>(
     save = { rows ->
-        rows.flatMap { listOf(it.exerciseId, it.repetitions, it.weight, it.originalIndex ?: -1) }
+        rows.flatMap { listOf(it.exerciseId, it.repetitions, it.weight, it.originalIndex ?: -1, it.pulleyRatio ?: 0) }
     },
     restore = { values ->
-        values.chunked(4).map { (exerciseId, repetitions, weight, index) ->
-            EditableSet(exerciseId as String, repetitions as String, weight as String, (index as Int).takeIf { it >= 0 })
+        values.chunked(5).map { (exerciseId, repetitions, weight, index, ratio) ->
+            EditableSet(
+                exerciseId as String, repetitions as String, weight as String,
+                (index as Int).takeIf { it >= 0 }, (ratio as Int).takeIf { it > 0 },
+            )
         }
     },
 )
@@ -653,12 +807,14 @@ private fun EditableSet.toExerciseSet(exercises: List<Exercise>, original: Exerc
         ?: return null
     val repetitions = parseRepetitions(repetitions) ?: return null
     val weight = parseWeight(weight) ?: return null
-    return ExerciseSet(exercise, repetitions, weight)
+    val ratio = pulleyRatio.takeIf { isCableExercise(exerciseId) }
+    return ExerciseSet(exercise, repetitions, weight / (ratio ?: 1), ratio)
 }
 
 @Composable
 private fun WorkoutExerciseEditor(
     workout: CompletedWorkout,
+    history: List<CompletedWorkout>,
     exerciseId: String,
     pending: Boolean,
     onSave: (List<ExerciseSet>) -> Unit,
@@ -672,7 +828,7 @@ private fun WorkoutExerciseEditor(
         mutableStateOf(
             workout.sets.mapIndexedNotNull { index, set ->
                 if (set.exercise.id == exerciseId) {
-                    EditableSet(exerciseId, set.repetitions.toString(), formatWeight(set.weightKg, locale), index)
+                    EditableSet(exerciseId, set.repetitions.toString(), formatWeight(set.stackKg, locale), index, set.pulleyRatio)
                 } else null
             },
         )
@@ -682,9 +838,17 @@ private fun WorkoutExerciseEditor(
     var activeRow by rememberSaveable(workout.id, exerciseId) { mutableStateOf<Int?>(0) }
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
-    val parsed = rows.map { row ->
-        row.toExerciseSet(exercises, row.originalIndex?.let { workout.sets[it].exercise })
-    }
+    // An answer given here covers every set of that exercise in the workout.
+    var chosenRatios by rememberSaveable(workout.id, exerciseId) { mutableStateOf(mapOf<String, Int>()) }
+    var askPulley by rememberSaveable(workout.id, exerciseId) { mutableStateOf(false) }
+    fun ratioOf(row: EditableSet) = chosenRatios[row.exerciseId] ?: row.pulleyRatio
+    fun knownRatio(id: String) = (listOf(workout) + history).firstNotNullOfOrNull { lastPulleyRatio(it.sets, id) }
+    // Only a set left as it was stored may lack a ratio. New and changed ones need an answer.
+    fun needsRatio(row: EditableSet) = isCableExercise(row.exerciseId) && ratioOf(row) == null &&
+        (row.originalIndex == null || row.exerciseId != exerciseId)
+    fun parse(row: EditableSet) = row.copy(pulleyRatio = ratioOf(row))
+        .toExerciseSet(exercises, row.originalIndex?.let { workout.sets[it].exercise })
+    val parsed = rows.map(::parse)
     val wouldBeEmpty = rows.isEmpty() && workout.sets.all { it.exercise.id == exerciseId }
 
     fun updateRow(index: Int, row: EditableSet) {
@@ -711,6 +875,7 @@ private fun WorkoutExerciseEditor(
                     Surface(
                         onClick = {
                             focusManager.clearFocus()
+                            askPulley = false
                             activeRow = if (expanded) null else index
                         },
                         enabled = !pending,
@@ -722,7 +887,8 @@ private fun WorkoutExerciseEditor(
                             Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            val set = parsed[index]
+                            // The list can show a new row before `parsed` is up to date.
+                            val set = parse(row)
                             if (!expanded && set != null) SetDetails(set, historyNumber = index + 1)
                             else Text(
                                 stringResource(R.string.workout_set_number, index + 1),
@@ -744,11 +910,30 @@ private fun WorkoutExerciseEditor(
                                 onWeightChange = { updateRow(index, row.copy(weight = it)) },
                                 editIndex = index,
                             )
+                            if (isCableExercise(row.exerciseId)) {
+                                val required = needsRatio(row)
+                                if (required || askPulley) {
+                                    PulleyQuestion(
+                                        ratioOf(row), !pending,
+                                        onChoose = {
+                                            chosenRatios = chosenRatios + (row.exerciseId to it)
+                                            askPulley = false
+                                        },
+                                        onCancel = if (required) null else ({ askPulley = false }),
+                                        note = " " + stringResource(R.string.pulley_history_note),
+                                    )
+                                } else {
+                                    PulleySummary(ratioOf(row), row.weight, !pending, onChange = {
+                                        focusManager.clearFocus()
+                                        askPulley = true
+                                    })
+                                }
+                            }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 TextButton(
                                     enabled = !pending,
                                     onClick = { pickerRow = index },
-                                    modifier = Modifier.weight(1f, fill = false),
+                                    modifier = Modifier.weight(1f, fill = false).testTag("change-exercise-$index"),
                                 ) {
                                     Text(changedExercise?.let { localizedExerciseName(it) } ?: stringResource(R.string.change_exercise))
                                 }
@@ -758,6 +943,7 @@ private fun WorkoutExerciseEditor(
                                     onClick = {
                                         focusManager.clearFocus()
                                         rows = rows.filterIndexed { rowIndex, _ -> rowIndex != index }
+                                        askPulley = false
                                         activeRow = null
                                     },
                                 ) { Text(stringResource(R.string.remove_set)) }
@@ -772,10 +958,14 @@ private fun WorkoutExerciseEditor(
                 if (submitted && wouldBeEmpty) {
                     Text(stringResource(R.string.workout_requires_set), color = MaterialTheme.colorScheme.error)
                 }
+                if (submitted && rows.any(::needsRatio)) {
+                    Text(stringResource(R.string.pulley_required), color = MaterialTheme.colorScheme.error)
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled = !pending, modifier = Modifier.weight(1f), onClick = {
                         val newIndex = rows.size
-                        rows = rows + EditableSet(exerciseId, "", "")
+                        rows = rows + EditableSet(exerciseId, "", "", pulleyRatio = knownRatio(exerciseId))
+                        askPulley = false
                         activeRow = newIndex
                         listState.requestScrollToItem(newIndex)
                     }) { Text(stringResource(R.string.add_set)) }
@@ -785,7 +975,7 @@ private fun WorkoutExerciseEditor(
                         onClick = {
                             focusManager.clearFocus()
                             submitted = true
-                            val invalidRow = parsed.indexOfFirst { it == null }
+                            val invalidRow = rows.indices.firstOrNull { parsed[it] == null || needsRatio(rows[it]) } ?: -1
                             if (invalidRow >= 0) {
                                 activeRow = invalidRow
                                 listState.requestScrollToItem(invalidRow)
@@ -797,7 +987,7 @@ private fun WorkoutExerciseEditor(
                                 val updated = buildList {
                                     workout.sets.forEachIndexed { index, set ->
                                         if (set.exercise.id == exerciseId) replacements[index]?.let { add(it) }
-                                        else add(set)
+                                        else add(chosenRatios[set.exercise.id]?.let(set::withPulleyRatio) ?: set)
                                         if (index == lastGroupIndex) addAll(added)
                                     }
                                 }
@@ -811,9 +1001,12 @@ private fun WorkoutExerciseEditor(
     }
     pickerRow?.let { index ->
         ExercisePicker(exercises, emptyList(), onDismiss = { pickerRow = null }) { selected ->
-            rows = rows.mapIndexed { rowIndex, row ->
-                if (rowIndex == index) row.copy(exerciseId = selected.id) else row
-            }
+            // The ratio belongs to the exercise, so another exercise brings its own.
+            val original = rows[index].originalIndex?.let { workout.sets[it] }
+            val ratio = if (original?.exercise?.id == selected.id) original.pulleyRatio
+            else knownRatio(selected.id)
+            askPulley = false
+            updateRow(index, rows[index].copy(exerciseId = selected.id, pulleyRatio = ratio))
             pickerRow = null
         }
     }
@@ -826,9 +1019,10 @@ private fun SectionTitle(title: String) {
 
 @Composable
 private fun SetDetails(set: ExerciseSet, historyNumber: Int) {
-    val weight = formatWeight(set.weightKg, currentAppLocale())
+    val weight = formatWeight(set.stackKg, currentAppLocale())
+    val load = if ((set.pulleyRatio ?: 1) > 1) " · " + realLoad(set.weightKg) else ""
     Text(
-        pluralStringResource(R.plurals.history_set, set.repetitions, historyNumber, set.repetitions, weight),
+        pluralStringResource(R.plurals.history_set, set.repetitions, historyNumber, set.repetitions, weight) + load,
         style = MaterialTheme.typography.bodyMedium,
     )
 }

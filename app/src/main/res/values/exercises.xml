@@ -71,4 +71,34 @@
     <string name="register_set">Log set %1$d</string>
     <string name="save_set">Save set %1$d</string>
     <string name="delete_set">Delete</string>
+    <string name="ready_to_train">Ready to train?</string>
+    <string name="first_workout_help">Choose an exercise and log your first set.</string>
+    <string name="last_workout">Last workout</string>
+    <string name="start_with_recent">Start with a recent one</string>
+    <string name="real_load">%1$s kg actual</string>
+    <string name="pulley_question">How are this machine’s pulleys set up?</string>
+    <string name="pulley_question_help">Look at the top of the weight stack. This way we log the load you actually pull. If the plate labels already show the weight at the handle, choose the first option.</string>
+    <string name="pulley_direct">Cable fixed to the weight</string>
+    <string name="pulley_direct_effect">Counts the full weight</string>
+    <string name="pulley_single">One pulley on the weight</string>
+    <string name="pulley_single_effect">Divides the weight by 2</string>
+    <string name="pulley_double">Two pulleys on the weight</string>
+    <string name="pulley_double_effect">Divides the weight by 4</string>
+    <string name="pulley_unknown">Not sure, count the full weight</string>
+    <string name="pulley_full">Pulleys: counts the full weight</string>
+    <string name="pulley_divided">Pulleys: weight ÷ %1$d</string>
+    <string name="pulley_change">Change</string>
+    <string name="pulley_unset">Pulleys: not set, counts the full weight</string>
+    <string name="pulley_history_note">Your answer applies to every set of this exercise in this workout.</string>
+    <string name="pulley_required">Choose the pulley setup before saving.</string>
+    <string name="pulley_correct_title">Correct the sets already logged?</string>
+    <plurals name="pulley_correct_help">
+        <item quantity="one">You have %1$d set with a different division. The plate weight stays the same, only the actual load changes.</item>
+        <item quantity="other">You have %1$d sets with a different division. The plate weight stays the same, only the actual load changes.</item>
+    </plurals>
+    <plurals name="pulley_correct_all">
+        <item quantity="one">I got it wrong: correct %1$d set too</item>
+        <item quantity="other">I got it wrong: correct %1$d sets too</item>
+    </plurals>
+    <string name="pulley_correct_next">I changed machine: next sets only</string>
 </resources>

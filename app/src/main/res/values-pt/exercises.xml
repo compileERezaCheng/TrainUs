@@ -71,4 +71,34 @@
     <string name="register_set">Registar série %1$d</string>
     <string name="save_set">Guardar série %1$d</string>
     <string name="delete_set">Apagar</string>
+    <string name="ready_to_train">Pronto para treinar?</string>
+    <string name="first_workout_help">Escolhe um exercício e regista a primeira série.</string>
+    <string name="last_workout">Último treino</string>
+    <string name="start_with_recent">Começar por um recente</string>
+    <string name="real_load">%1$s kg reais</string>
+    <string name="pulley_question">Como estão as roldanas desta máquina?</string>
+    <string name="pulley_question_help">Olha para o topo da pilha de pesos. Assim registamos a carga real que puxas. Se as placas já mostram o peso no puxador, escolhe a primeira opção.</string>
+    <string name="pulley_direct">Cabo preso ao peso</string>
+    <string name="pulley_direct_effect">Conta o peso todo</string>
+    <string name="pulley_single">Uma roldana no peso</string>
+    <string name="pulley_single_effect">Divide o peso por 2</string>
+    <string name="pulley_double">Duas roldanas no peso</string>
+    <string name="pulley_double_effect">Divide o peso por 4</string>
+    <string name="pulley_unknown">Não sei, contar o peso todo</string>
+    <string name="pulley_full">Roldanas: conta o peso todo</string>
+    <string name="pulley_divided">Roldanas: peso ÷ %1$d</string>
+    <string name="pulley_change">Alterar</string>
+    <string name="pulley_unset">Roldanas: por indicar, conta o peso todo</string>
+    <string name="pulley_history_note">A resposta aplica-se a todas as séries deste exercício neste treino.</string>
+    <string name="pulley_required">Indica as roldanas antes de guardar.</string>
+    <string name="pulley_correct_title">Corrigir as séries já registadas?</string>
+    <plurals name="pulley_correct_help">
+        <item quantity="one">Tens %1$d série com outra divisão. O peso das placas não muda, só a carga real.</item>
+        <item quantity="other">Tens %1$d séries com outra divisão. O peso das placas não muda, só a carga real.</item>
+    </plurals>
+    <plurals name="pulley_correct_all">
+        <item quantity="one">Enganei-me: corrigir também %1$d série</item>
+        <item quantity="other">Enganei-me: corrigir também %1$d séries</item>
+    </plurals>
+    <string name="pulley_correct_next">Mudei de máquina: só as próximas</string>
 </resources>

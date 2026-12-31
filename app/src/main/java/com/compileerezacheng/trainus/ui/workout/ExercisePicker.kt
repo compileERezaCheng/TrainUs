@@ -128,6 +128,13 @@ private val catalog = listOf(
 
 private val catalogById = catalog.associateBy { it.id }
 
+private val cableExerciseIds = setOf(
+    "lat-pulldown", "cable-pushdown", "face-pull", "cable-curl", "rope-pushdown", "single-arm-rope-pushdown",
+    "overhead-rope-extension", "forward-cable-extension", "cable-crossover", "seated-cable-row", "cable-crunch",
+)
+
+internal fun isCableExercise(exerciseId: String) = exerciseId in cableExerciseIds
+
 @Composable
 internal fun exerciseOptions(): List<Exercise> = catalog.map {
     Exercise(it.id, stringResource(it.name), it.muscles, it.primary)
@@ -157,7 +164,7 @@ private enum class ExerciseFilter(val label: Int, vararg val muscles: MuscleGrou
     MACHINES(R.string.exercise_picker_machines),
 }
 
-private data class PickerOption(val exercise: Exercise, val name: String, val muscle: String, val searchText: String)
+private data class PickerOption(val exercise: Exercise, val name: String, val searchText: String)
 
 private val accents = Regex("\\p{M}")
 
@@ -169,9 +176,20 @@ internal fun lastSets(history: List<CompletedWorkout>, exerciseId: String): List
         workout.sets.filter { it.exercise.id == exerciseId }.ifEmpty { null }
     }.orEmpty()
 
+internal fun recentExerciseIds(history: List<CompletedWorkout>, limit: Int): List<String> =
+    history.asSequence().flatMap { it.sets }.map { it.exercise.id }.distinct().take(limit).toList()
+
 @Composable
 internal fun setLabel(set: ExerciseSet): String =
-    stringResource(R.string.set_value, formatWeight(set.weightKg, currentAppLocale()), set.repetitions)
+    stringResource(R.string.set_value, formatWeight(set.stackKg, currentAppLocale()), set.repetitions)
+
+@Composable
+internal fun realLoad(weightKg: Double): String =
+    stringResource(R.string.real_load, formatWeight(weightKg, currentAppLocale()))
+
+@Composable
+private fun primaryMuscleName(exercise: Exercise): String =
+    stringResource(muscleName(catalogById[exercise.id]?.primary ?: exercise.primaryMuscleGroup))
 
 @Composable
 internal fun ExercisePicker(
@@ -186,8 +204,7 @@ internal fun ExercisePicker(
     val collator = Collator.getInstance(currentAppLocale())
     val options = exercises.map { exercise ->
         val name = localizedExerciseName(exercise)
-        val muscle = stringResource(muscleName(catalogById[exercise.id]?.primary ?: exercise.primaryMuscleGroup))
-        PickerOption(exercise, name, muscle, plainText("$name $muscle"))
+        PickerOption(exercise, name, plainText("$name ${primaryMuscleName(exercise)}"))
     }.sortedWith { a, b -> collator.compare(a.name, b.name) }
     val words = plainText(search).split(' ').filter(String::isNotBlank)
     val found = options.filter { option ->
@@ -198,9 +215,7 @@ internal fun ExercisePicker(
             else -> (entry?.primary ?: option.exercise.primaryMuscleGroup) in filter.muscles
         } && words.all { it in option.searchText }
     }
-    val recentIds = remember(history) {
-        history.asSequence().flatMap { it.sets }.map { it.exercise.id }.distinct().take(6).toList()
-    }
+    val recentIds = remember(history) { recentExerciseIds(history, 6) }
     val recent = recentIds.mapNotNull { id -> found.firstOrNull { it.exercise.id == id } }
     LaunchedEffect(filter, search) { grid.scrollToItem(0) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -246,17 +261,17 @@ internal fun ExercisePicker(
                     if (found.isEmpty()) heading(R.string.exercise_none_found)
                     if (recent.isNotEmpty()) {
                         heading(R.string.exercise_recent)
-                        items(recent, key = { it.exercise.id }) { ExerciseOption(it, history, onSelect) }
+                        items(recent, key = { it.exercise.id }) { ExerciseOption(it.exercise, history, onSelect) }
                         if (recent.size < found.size) heading(R.string.exercise_others)
                     }
-                    items(found - recent.toSet(), key = { it.exercise.id }) { ExerciseOption(it, history, onSelect) }
+                    items(found - recent.toSet(), key = { it.exercise.id }) { ExerciseOption(it.exercise, history, onSelect) }
                 }
             }
         }
     }
 }
 
-private fun LazyGridScope.heading(text: Int) = item(key = "heading-$text", span = { GridItemSpan(maxLineSpan) }) {
+internal fun LazyGridScope.heading(text: Int) = item(key = "heading-$text", span = { GridItemSpan(maxLineSpan) }) {
     Text(
         stringResource(text),
         style = MaterialTheme.typography.titleSmall,
@@ -266,16 +281,23 @@ private fun LazyGridScope.heading(text: Int) = item(key = "heading-$text", span 
 }
 
 @Composable
-private fun ExerciseOption(option: PickerOption, history: List<CompletedWorkout>, onSelect: (Exercise) -> Unit) {
-    val last = lastSets(history, option.exercise.id).firstOrNull()
+internal fun ExerciseOption(
+    exercise: Exercise,
+    history: List<CompletedWorkout>,
+    onSelect: (Exercise) -> Unit,
+    enabled: Boolean = true,
+) {
+    val last = lastSets(history, exercise.id).firstOrNull()
+    val muscle = primaryMuscleName(exercise)
     Card(
-        onClick = { onSelect(option.exercise) },
-        modifier = Modifier.fillMaxWidth().testTag("exercise-option-${option.exercise.id}"),
+        onClick = { onSelect(exercise) },
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().testTag("exercise-option-${exercise.id}"),
     ) {
         ExerciseHeading(
-            option.exercise,
-            if (last == null) option.muscle
-            else option.muscle + " · " + stringResource(R.string.last_time, setLabel(last)),
+            exercise,
+            if (last == null) muscle
+            else muscle + " · " + stringResource(R.string.last_time, setLabel(last)),
             Modifier.padding(10.dp),
         )
     }

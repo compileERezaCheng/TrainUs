@@ -1,4 +1,4 @@
-import { CATALOG, MUSCLES, RANKS } from "./model.mjs";
+import { CATALOG, MUSCLES, PULLEY_RATIOS, RANKS } from "./model.mjs";
 
 export const BODY_FIGURES = ["MALE", "FEMALE"];
 export const MAX_WORKOUT_SETS = 100;
@@ -15,7 +15,7 @@ function validId(id) {
 
 function validSet(set) {
   return set && validId(set.id) && exerciseIds.has(set.exerciseId) &&
-    Number.isFinite(set.weightKg) && set.weightKg >= 0 &&
+    Number.isFinite(set.weightKg) && set.weightKg >= 0 && (set.pulley === undefined || PULLEY_RATIOS.includes(set.pulley)) &&
     Number.isSafeInteger(set.repetitions) && set.repetitions > 0 && set.repetitions <= 2147483647;
 }
 
@@ -89,7 +89,8 @@ function encodeWorkout(workout) {
     startedAt: workout.startedAt,
     completedAt: workout.completedAt,
     exerciseId: workout.exerciseId,
-    sets: workout.sets.map(({ id, exerciseId, weightKg, repetitions }) => ({ id, exerciseId, weightKg, repetitions })),
+    sets: workout.sets.map(({ id, exerciseId, weightKg, repetitions, pulley }) =>
+      ({ id, exerciseId, weightKg, repetitions, ...(pulley && { pulley }) })),
   };
 }
 

@@ -56,6 +56,12 @@ test("a second device reads the same account's workouts and other accounts canno
   assert.deepEqual(new Set((await firestore.getDocsFromServer(history)).docs.map((doc) => doc.id)),
     new Set([workout.id, differentWorkout.id]));
 
+  const newest = CATALOG.at(-1).id;
+  const cableWorkout = { ...workout, id: randomUUID(), exerciseId: newest,
+    sets: [{ ...workout.sets[0], exerciseId: newest, weightKg: 10, pulley: 2 }] };
+  await firstStore.saveMissingWorkouts([cableWorkout]);
+  assert.deepEqual((await firestore.getDocFromServer(workoutDoc(second.db, cableWorkout.id))).data().sets, cableWorkout.sets);
+
   const editedSets = [{ ...workout.sets[0], weightKg: 32.5, repetitions: 10 }];
   assert.equal(await firstStore.updateWorkoutSets(workout, editedSets), true);
   assert.deepEqual((await firestore.getDocFromServer(workoutDoc(second.db, workout.id))).data().sets, editedSets);

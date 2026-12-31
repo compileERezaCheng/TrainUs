@@ -325,6 +325,7 @@ private fun encodeSets(sets: List<ExerciseSet>): String =
             .put("primaryMuscle", set.exercise.primaryMuscleGroup.name)
             .put("repetitions", set.repetitions)
             .put("weightKg", set.weightKg)
+            .putOpt("pulleyRatio", set.pulleyRatio)
     }).toString()
 
 private fun decodeSets(value: String): List<ExerciseSet> {
@@ -342,6 +343,7 @@ private fun decodeSets(value: String): List<ExerciseSet> {
             ),
             repetitions = set.getInt("repetitions"),
             weightKg = set.getDouble("weightKg"),
+            pulleyRatio = if (set.has("pulleyRatio")) set.getInt("pulleyRatio") else null,
         )
     }
 }

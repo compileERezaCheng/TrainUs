@@ -31,6 +31,24 @@ class LocalWorkoutMigrationTest {
     }
 
     @Test
+    fun storesThePulleyRatioOnlyWhenItIsKnown() = runBlocking {
+        val exercise = Exercise("cable-curl", "Curl na polia", setOf(MuscleGroup.BICEPS))
+        val sets = listOf(ExerciseSet(exercise, 8, 20.0), ExerciseSet(exercise, 8, 10.0, pulleyRatio = 2))
+        val repository = LocalWorkoutRepository(context, databaseName)
+        val workout = repository.startOrResumeWorkout(User("ana", "Ana"))
+        repository.updateActiveSets("ana", workout.id, sets)
+
+        assertEquals(sets, LocalWorkoutRepository(context, databaseName).getActiveWorkout("ana")?.sets)
+        val stored = SQLiteDatabase.openDatabase(
+            context.getDatabasePath(databaseName).path, null, SQLiteDatabase.OPEN_READONLY,
+        ).use { db ->
+            db.rawQuery("SELECT recorded_sets FROM workouts", null).use { it.moveToFirst(); JSONArray(it.getString(0)) }
+        }
+        assertFalse(stored.getJSONObject(0).has("pulleyRatio"))
+        assertEquals(2, stored.getJSONObject(1).getInt("pulleyRatio"))
+    }
+
+    @Test
     fun upgradesV1DatabaseAndImportsLocalWorkoutsOnceWithoutMovingTheSource() = runBlocking {
         val exercise = Exercise("squat", "Agachamento", setOf(MuscleGroup.LEGS))
         val recordedSet = ExerciseSet(exercise, repetitions = 8, weightKg = 40.0)

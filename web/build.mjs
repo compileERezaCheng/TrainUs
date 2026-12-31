@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CATALOG } from "./model.mjs";
+import { CATALOG, PULLEY_RATIOS } from "./model.mjs";
 
 const webDir = path.dirname(fileURLToPath(import.meta.url));
 const projectDir = path.resolve(webDir, "..");
@@ -89,7 +89,7 @@ await writeFile(path.join(outputDir, "body-regions.json"), JSON.stringify(bodyRe
 const anatomy = (await readdir(androidAssets)).filter((name) => /^anatomy_.+\.png$/i.test(name));
 assert.ok(anatomy.length >= 4, "Both body figures must be present.");
 for (const name of anatomy) await copyFile(path.join(androidAssets, name), path.join(outputDir, "assets", name));
-const exerciseImages = CATALOG.map((exercise) => exercise.image);
+const exerciseImages = [...CATALOG.map((exercise) => exercise.image), ...PULLEY_RATIOS.map((ratio) => "pulley_" + ratio + ".svg")];
 for (const name of exerciseImages) await copyFile(path.join(webDir, "assets", name), path.join(outputDir, "assets", name));
 const artwork = [...anatomy, ...exerciseImages];
 

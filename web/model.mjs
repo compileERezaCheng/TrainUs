@@ -9,6 +9,14 @@ export const MUSCLES = [
   { id: "GLUTES", name: "Glúteos" }, { id: "TRAPS", name: "Trapézio" },
 ];
 
+const CABLE_EXERCISES = new Set([
+  "lat-pulldown", "cable-pushdown", "face-pull", "cable-curl", "rope-pushdown", "single-arm-rope-pushdown",
+  "overhead-rope-extension", "forward-cable-extension", "cable-crossover", "seated-cable-row", "cable-crunch",
+]);
+
+// How many times lighter the handle feels than the plates selected on the machine.
+export const PULLEY_RATIOS = [1, 2, 4];
+
 export const CATALOG = [
   { id: "bench-press", name: "Supino", primary: "CHEST", secondary: ["TRICEPS", "SHOULDERS"], machine: false },
   { id: "squat", name: "Agachamento", primary: "QUADRICEPS", secondary: ["GLUTES"], machine: false },
@@ -65,7 +73,9 @@ export const CATALOG = [
   { id: "seated-calf-raise", name: "Gémeos sentado", primary: "CALVES", secondary: [], machine: true },
   { id: "hanging-leg-raise", name: "Elevação de pernas", primary: "ABS", secondary: [], machine: false },
   { id: "cable-crunch", name: "Crunch na polia", primary: "ABS", secondary: [], machine: true },
-].map((exercise) => ({ ...exercise, image: "exercise_" + exercise.id.replaceAll("-", "_") + ".svg" }));
+].map((exercise) => ({
+  ...exercise, cable: CABLE_EXERCISES.has(exercise.id), image: "exercise_" + exercise.id.replaceAll("-", "_") + ".svg",
+}));
 
 export const EXERCISE_FILTERS = [
   { id: "ALL", name: "Todos" },
@@ -147,6 +157,35 @@ export function findExercises(filterId, search = "") {
     const text = plainText(exercise.name + " " + MUSCLES.find((muscle) => muscle.id === exercise.primary).name);
     return words.every((word) => text.includes(word));
   }).sort((a, b) => a.name.localeCompare(b.name, "pt"));
+}
+
+// A set keeps the real load in weightKg. This is the weight selected on the machine.
+export function stackWeight({ weightKg, pulley = 1 }) {
+  return weightKg * pulley;
+}
+
+// The latest answer for this exercise, or undefined if the user was never asked.
+export function lastPulley(workouts, exerciseId) {
+  for (const { sets } of workouts) {
+    const set = sets.findLast((entry) => entry.exerciseId === exerciseId && entry.pulley);
+    if (set) return set.pulley;
+  }
+}
+
+// The ratio of an edited set belongs to its exercise, so another exercise brings its own.
+export function editedPulley(workout, history, setId, exerciseId) {
+  const original = workout.sets.find((set) => set.id === setId);
+  return original?.exerciseId === exerciseId ? original.pulley : lastPulley([workout, ...history], exerciseId);
+}
+
+// Sets of this exercise whose real load would change with this ratio.
+export function setsWithOtherPulley(sets, exerciseId, ratio) {
+  return sets.filter((set) => set.exerciseId === exerciseId && (set.pulley ?? 1) !== ratio);
+}
+
+// Only a cable set left as it was stored may lack a ratio. New and changed ones need an answer.
+export function needsPulley(workout, { id, exerciseId, pulley }) {
+  return CABLE_EXERCISES.has(exerciseId) && !pulley && workout.sets.find((set) => set.id === id)?.exerciseId !== exerciseId;
 }
 
 // History is ordered from newest to oldest.

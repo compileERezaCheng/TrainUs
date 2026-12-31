@@ -1,6 +1,6 @@
 import {
-  CATALOG, EXERCISE_FILTERS, MUSCLES, RANKS, calculateRankings, findExercises, formatWeight, lastSets,
-  parseRepetitions, parseWeight, tryPersist, workoutStorageKey,
+  CATALOG, EXERCISE_FILTERS, MUSCLES, PULLEY_RATIOS, RANKS, calculateRankings, editedPulley, findExercises, formatWeight, lastPulley, lastSets,
+  needsPulley, parseRepetitions, parseWeight, setsWithOtherPulley, stackWeight, tryPersist, workoutStorageKey,
 } from "./model.mjs";
 import {
   BODY_FIGURES, MAX_WORKOUT_SETS, accountStore, guestWorkoutsForAccount, mergeHistory, parseWorkspace, validNickname, workoutCanSync,
@@ -53,7 +53,8 @@ let registering = false;
 let bodyRegions = null;
 let bodyRegionsIssue = false;
 let noticeTimer;
-const ui = { pickerOpen: false, pickerFilter: "ALL", pickerSearch: "", rankGuideOpen: false, draft: null, editSetId: null };
+// askPulley is true while asking for the ratio, then the chosen ratio while asking about the sets already logged.
+const ui = { pickerOpen: false, pickerFilter: "ALL", pickerSearch: "", rankGuideOpen: false, draft: null, editSetId: null, pulleys: {}, askPulley: false };
 let historyEdit = null;
 
 try {
@@ -135,8 +136,10 @@ function persistWorkspace(nextState) {
 // A draft or open picker belongs to one workout and exercise; drop them when those change elsewhere.
 function activeAdopted(previous) {
   if (previous?.id === state.active?.id && previous?.exerciseId === state.active?.exerciseId) return false;
+  if (previous?.id !== state.active?.id) ui.pulleys = {};
   ui.draft = null;
   ui.editSetId = null;
+  ui.askPulley = false;
   ui.pickerOpen = false;
   return true;
 }
@@ -285,9 +288,19 @@ function receiveCloudState(nextState, visibleRoutes = []) {
   const focus = document.activeElement?.dataset.focusId;
   const previous = state.active;
   state = persistWorkspace(nextState) ?? nextState;
-  if (activeAdopted(previous) || (visibleRoutes.includes(route()) && !(route() === "historico" && historyEdit))) {
+  const current = route();
+  const busy = current === "historico" ? historyEdit : current === "treino" && (state.active || ui.pickerOpen);
+  if (activeAdopted(previous) || (visibleRoutes.includes(current) && !busy)) {
     render();
     focusById(focus);
+  } else if (current === "treino") {
+    // Leaves the open form alone, except for a ratio that came from the history.
+    const summary = view.querySelector("#pulley-summary");
+    const pulley = summary && !editedSet() && currentPulley();
+    if (pulley) {
+      summary.dataset.pulley = pulley;
+      summary.textContent = pulleySummary(pulley, view.querySelector("#set-weight").value);
+    }
   }
   updateSyncLabel();
 }
@@ -321,7 +334,7 @@ function connectSync() {
       sync.invalidWorkoutIds = new Set(invalidIds);
       const merged = mergeHistory(state.history, history);
       if (JSON.stringify(merged) !== JSON.stringify(state.history)) {
-        receiveCloudState({ ...state, history: merged }, ["historico", "corpo", "definicoes"]);
+        receiveCloudState({ ...state, history: merged }, ["treino", "historico", "corpo", "definicoes"]);
       }
     }
     void uploadPending();
@@ -403,7 +416,7 @@ async function uploadPending() {
   }
   sync.saving = false;
   sync.writeError = [workoutsResult, figureResult, profileResult].some((result) => result.status === "rejected");
-  if (nextState !== state) receiveCloudState(nextState, ["historico", "corpo", "definicoes"]);
+  if (nextState !== state) receiveCloudState(nextState, ["treino", "historico", "corpo", "definicoes"]);
   if (sync.writeError) updateSyncLabel();
   else void uploadPending();
 }
@@ -445,6 +458,8 @@ function handleAuthStateChange(user, signup = null) {
     ui.rankGuideOpen = false;
     ui.draft = null;
     ui.editSetId = null;
+    ui.pulleys = {};
+    ui.askPulley = false;
     status.hidden = true;
     if (!nextUid) location.hash = "#grupos";
     if (nextUid) connectSync();
@@ -497,18 +512,48 @@ async function initializeAuthentication() {
   }
 }
 
+function renderExerciseOption(exercise) {
+  const last = lastSets(state.history, exercise.id)[0];
+  return '<button class="exercise-option" type="button" data-action="select-exercise" data-exercise-id="' + escapeHtml(exercise.id) +
+    '" data-focus-id="exercise-' + escapeHtml(exercise.id) + '">' +
+    '<img src="./assets/' + escapeHtml(exercise.image) + '" alt="" loading="lazy"><span><strong>' + escapeHtml(exercise.name) + '</strong><small>' +
+    escapeHtml(muscleName(exercise.primary)) + (last ? ' · Última vez: ' + escapeHtml(setLabel(last)) : '') + '</small></span></button>';
+}
+
+function recentExercises(limit) {
+  const ids = new Set(state.history.flatMap((workout) => workout.sets.map((set) => set.exerciseId)));
+  return [...ids].slice(0, limit).map(exerciseById);
+}
+
 function renderEmptyWorkout() {
-  return '<section class="page" aria-labelledby="page-title">' +
-    pageHeading("Treino", "Regista cada série e acompanha o teu progresso.") +
-    '<div class="empty-workout"><section class="empty-workout-card">' +
-    '<div class="empty-workout-copy"><h2>Pronto para treinar?</h2>' +
-    '<button class="primary button-content" type="button" data-action="open-picker" data-focus-id="open-picker" aria-haspopup="dialog">' +
-    svgIcon("workout") + '<span>Iniciar treino</span></button></div>' +
-    '<img class="empty-workout-image" src="./assets/exercise_bench_press.svg" alt=""></section></div></section>';
+  const last = state.history[0];
+  const names = last && Array.from(groupWorkoutSets(last).keys(), (id) => exerciseById(id).name);
+  return '<section class="page workout-page" aria-labelledby="page-title">' +
+    pageHeading("Pronto para treinar?", last ? "" : "Escolhe um exercício e regista a primeira série.") +
+    '<div class="workout-list">' +
+    (last ? '<section class="panel last-workout" aria-labelledby="last-workout"><h2 id="last-workout">Último treino</h2><p>' +
+      escapeHtml(dateLabel(last.completedAt)) + ' · ' + setCount(last.sets.length) + '</p><p>' + escapeHtml(names.join(", ")) + '</p></section>'
+      : '<img class="empty-workout-image" src="./assets/exercise_bench_press.svg" alt="">') +
+    '<button class="primary button-content start-workout" type="button" data-action="open-picker" data-focus-id="open-picker" aria-haspopup="dialog">' +
+    svgIcon("workout") + '<span>Iniciar treino</span></button>' +
+    (last ? '<h2 class="start-recent">Começar por um recente</h2><div class="exercise-grid">' +
+      recentExercises(4).map(renderExerciseOption).join("") + '</div>' : '') + '</div></section>';
 }
 
 function setLabel(set) {
-  return formatWeight(set.weightKg) + " kg × " + set.repetitions;
+  return formatWeight(stackWeight(set)) + " kg × " + set.repetitions;
+}
+
+function realLoad(weightKg) {
+  return formatWeight(weightKg) + " kg reais";
+}
+
+// null means the user still has to say how the pulleys of this exercise are set up.
+// An answer waits in ui.pulleys until a set is logged with it.
+function currentPulley() {
+  const { exerciseId } = state.active;
+  if (!exerciseById(exerciseId).cable) return undefined;
+  return ui.pulleys[exerciseId] ?? lastPulley([state.active], exerciseId) ?? lastPulley(state.history, exerciseId) ?? null;
 }
 
 function setCount(count) {
@@ -524,7 +569,7 @@ function setDraft() {
   if (ui.draft) return ui.draft;
   const { sets, exerciseId } = state.active;
   const set = editedSet() ?? sets.findLast((entry) => entry.exerciseId === exerciseId) ?? lastSets(state.history, exerciseId)[0];
-  return set ? { weight: String(set.weightKg).replace(".", ","), repetitions: String(set.repetitions) } : { weight: "", repetitions: "" };
+  return set ? { weight: String(stackWeight(set)).replace(".", ","), repetitions: String(set.repetitions) } : { weight: "", repetitions: "" };
 }
 
 function draftValid({ weight, repetitions }) {
@@ -540,12 +585,63 @@ function renderStepper(name, label, value, step, inputMode) {
     button("+", step, "Aumentar " + label.toLowerCase()) + '</div></div>';
 }
 
+const pulleyOptions = {
+  1: ["Cabo preso ao peso", "Conta o peso todo"],
+  2: ["Uma roldana no peso", "Divide o peso por 2"],
+  4: ["Duas roldanas no peso", "Divide o peso por 4"],
+};
+
+// index is the row of the history editor, if the question is there.
+function renderPulleyQuestion(current, cancellable = Boolean(current), index) {
+  const row = index === undefined ? "" : "-" + index;
+  const rowData = index === undefined ? "" : ' data-edit-index="' + index + '"';
+  return '<div class="pulley-question" role="group" aria-labelledby="pulley-title' + row + '"><h3 id="pulley-title' + row + '" tabindex="-1">Como estão as roldanas desta máquina?</h3>' +
+    '<p>Olha para o topo da pilha de pesos. Assim registamos a carga real que puxas. Se as placas já mostram o peso no puxador, escolhe a primeira opção.' +
+    (row ? ' A resposta aplica-se a todas as séries deste exercício neste treino.' : '') + '</p><div class="pulley-options">' +
+    PULLEY_RATIOS.map((ratio) => '<button type="button" data-action="choose-pulley" data-ratio="' + ratio + '"' + rowData + ' data-focus-id="pulley-' + ratio + row + '" aria-pressed="' + (ratio === current) +
+      '"><img src="./assets/pulley_' + ratio + '.svg" alt=""><span><strong>' + pulleyOptions[ratio][0] + '</strong><small>' +
+      pulleyOptions[ratio][1] + '</small></span></button>').join("") + '</div>' +
+    (current ? '' : '<button class="secondary" type="button" data-action="choose-pulley" data-ratio="1"' + rowData +
+      ' data-focus-id="pulley-unknown' + row + '">Não sei, contar o peso todo</button>') +
+    (cancellable ? '<button class="secondary" type="button" data-action="cancel-pulley"' + rowData +
+      ' data-focus-id="pulley-dismiss' + row + '">Cancelar</button>' : '') + '</div>';
+}
+
+function renderPulleyCorrection(pulley) {
+  const count = setCount(setsWithOtherPulley(state.active.sets, state.active.exerciseId, pulley).length);
+  return '<div class="pulley-question" role="group" aria-labelledby="pulley-title"><h3 id="pulley-title" tabindex="-1">Corrigir as séries já registadas?</h3>' +
+    '<p>Tens ' + count + ' com outra divisão. O peso das placas não muda, só a carga real.</p>' +
+    '<button class="secondary" type="button" data-action="apply-pulley" data-scope="all" data-focus-id="pulley-all">Enganei-me: corrigir também ' + count + '</button>' +
+    '<button class="secondary" type="button" data-action="apply-pulley" data-scope="next" data-focus-id="pulley-next">Mudei de máquina: só as próximas</button>' +
+    '<button class="secondary" type="button" data-action="cancel-pulley" data-focus-id="pulley-dismiss">Cancelar</button></div>';
+}
+
+function pulleySummary(pulley, weight) {
+  if (!pulley) return "Roldanas: por indicar, conta o peso todo";
+  const weightKg = parseWeight(weight);
+  return pulley === 1 ? "Roldanas: conta o peso todo"
+    : "Roldanas: peso ÷ " + pulley + (weightKg === null ? "" : " = " + realLoad(weightKg / pulley));
+}
+
 function renderSetForm(sets) {
+  // Another tab may already have corrected or removed the sets being asked about.
+  if (typeof ui.askPulley === "number" && !setsWithOtherPulley(state.active.sets, state.active.exerciseId, ui.askPulley).length) {
+    ui.pulleys[state.active.exerciseId] = ui.askPulley;
+    ui.askPulley = false;
+  }
+  const edited = editedSet();
+  const editing = sets.indexOf(edited);
+  const pulley = edited ? edited.pulley : currentPulley();
+  if (!edited && (pulley === null || ui.askPulley)) {
+    return typeof ui.askPulley === "number" ? renderPulleyCorrection(ui.askPulley) : renderPulleyQuestion(pulley);
+  }
   const draft = setDraft();
-  const editing = sets.indexOf(editedSet());
   return '<form id="set-form" class="set-form" novalidate><div class="field-pair">' +
     renderStepper("weight", "Carga (kg)", draft.weight, 2.5, "decimal") +
-    renderStepper("repetitions", "Repetições", draft.repetitions, 1, "numeric") + '</div><div class="set-form-actions">' +
+    renderStepper("repetitions", "Repetições", draft.repetitions, 1, "numeric") + '</div>' +
+    (pulley ? '<div class="pulley-summary"><span id="pulley-summary" data-pulley="' + pulley + '">' + escapeHtml(pulleySummary(pulley, draft.weight)) + '</span>' +
+      (edited ? '' : '<button type="button" data-action="ask-pulley" data-focus-id="ask-pulley">Alterar</button>') + '</div>' : '') +
+    '<div class="set-form-actions">' +
     (editing < 0 ? '' :
       '<button class="danger" type="button" data-action="remove-set">Apagar</button>' +
       '<button class="secondary" type="button" data-action="cancel-set-edit">Cancelar</button>') +
@@ -566,8 +662,10 @@ function renderWorkoutExercise(exerciseId, sets) {
     (previous.length ? 'Última vez: ' + escapeHtml(previous.map(setLabel).join(" · ")) : 'Ainda sem registos') + '</small></div></div>' +
     (sets.length ? '<ol class="workout-sets">' + sets.map((set, index) =>
       '<li><button class="workout-set" type="button" data-action="edit-set" data-set-id="' + escapeHtml(set.id) + '" data-focus-id="set-' + escapeHtml(set.id) +
-      '" aria-pressed="' + (set.id === ui.editSetId) + '" aria-label="Editar série ' + (index + 1) + ': ' + escapeHtml(setLabel(set)) + ' repetições">' +
-      '<span>' + (index + 1) + '</span><strong>' + escapeHtml(setLabel(set)) + '</strong><small>Editar</small></button></li>').join("") + '</ol>' : '') +
+      '" aria-pressed="' + (set.id === ui.editSetId) + '" aria-label="Editar série ' + (index + 1) + ': ' + escapeHtml(setLabel(set)) + ' repetições' +
+      (set.pulley > 1 ? ', ' + escapeHtml(realLoad(set.weightKg)) : '') + '">' +
+      '<span>' + (index + 1) + '</span><strong>' + escapeHtml(setLabel(set)) + '</strong><small>' + (set.pulley > 1 ? escapeHtml(realLoad(set.weightKg)) + ' · ' : '') +
+      'Editar</small></button></li>').join("") + '</ol>' : '') +
     renderSetForm(sets) + '</section>';
 }
 
@@ -588,14 +686,8 @@ function renderTraining() {
 
 function renderExerciseOptions() {
   const found = findExercises(ui.pickerFilter, ui.pickerSearch);
-  const recentIds = [...new Set(state.history.flatMap((workout) => workout.sets.map((set) => set.exerciseId)))].slice(0, 6);
-  const recent = recentIds.map((id) => found.find((exercise) => exercise.id === id)).filter(Boolean);
-  const list = (exercises) => '<div class="exercise-grid">' + exercises.map((exercise) => {
-    const last = lastSets(state.history, exercise.id)[0];
-    return '<button class="exercise-option" type="button" data-action="select-exercise" data-exercise-id="' + escapeHtml(exercise.id) + '">' +
-      '<img src="./assets/' + escapeHtml(exercise.image) + '" alt="" loading="lazy"><span><strong>' + escapeHtml(exercise.name) + '</strong><small>' +
-      escapeHtml(muscleName(exercise.primary)) + (last ? ' · Última vez: ' + escapeHtml(setLabel(last)) : '') + '</small></span></button>';
-  }).join("") + '</div>';
+  const recent = recentExercises(6).filter((exercise) => found.includes(exercise));
+  const list = (exercises) => '<div class="exercise-grid">' + exercises.map(renderExerciseOption).join("") + '</div>';
   if (!found.length) return '<p class="muted">Nenhum exercício encontrado.</p>';
   if (!recent.length) return list(found);
   return '<h3>Recentes</h3>' + list(recent) + (recent.length === found.length ? '' :
@@ -637,9 +729,34 @@ function renderHistoryDetail(workout, number) {
       const exercise = exerciseById(exerciseId);
       return '<section class="history-exercise"><div class="history-exercise-heading"><strong>' + escapeHtml(exercise.name) +
         '</strong><small>' + sets.length + (sets.length === 1 ? ' série' : ' séries') + '</small></div>' +
-        sets.map((set, index) => '<p class="history-set">Série ' + (index + 1) + ' · ' + escapeHtml(formatWeight(set.weightKg)) +
-          ' kg × ' + escapeHtml(set.repetitions) + ' repetições</p>').join("") + '</section>';
+        sets.map((set, index) => '<p class="history-set">Série ' + (index + 1) + ' · ' + escapeHtml(setLabel(set)) + ' repetições' +
+          (set.pulley > 1 ? ' · ' + escapeHtml(realLoad(set.weightKg)) : '') + '</p>').join("") + '</section>';
     }).join("") + '</div>') + '</section>';
+}
+
+// An answer given in the editor covers every set of that exercise in the workout.
+function historyPulley(edit, set) {
+  return exerciseById(set.exerciseId).cable ? edit.pulleys[set.exerciseId] ?? set.pulley : undefined;
+}
+
+function renderHistoryPulley(edit, index) {
+  const set = edit.sets[index];
+  if (!exerciseById(set.exerciseId).cable) return "";
+  const pulley = historyPulley(edit, set);
+  const required = needsPulley(edit.workout, { ...set, pulley });
+  if (required || edit.askPulley === index) return renderPulleyQuestion(pulley, !required, index);
+  return '<div class="pulley-summary"><span>' + escapeHtml(pulleySummary(pulley, set.weight)) + '</span><button type="button" data-action="ask-pulley" data-edit-index="' +
+    index + '" data-focus-id="ask-pulley-' + index + '" aria-label="Alterar roldanas da série ' + (index + 1) + '">Alterar</button></div>';
+}
+
+function updateHistoryPulleys() {
+  view.querySelectorAll(".history-pulley").forEach((slot, index) => { slot.innerHTML = renderHistoryPulley(historyEdit, index); });
+}
+
+function focusPulleyQuestion(index) {
+  const title = document.getElementById("pulley-title" + (index === undefined ? "" : "-" + index));
+  title?.closest(".pulley-question").scrollIntoView({ block: "nearest" });
+  title?.focus({ preventScroll: true });
 }
 
 function renderHistoryEditor(edit) {
@@ -651,7 +768,7 @@ function renderHistoryEditor(edit) {
       escapeHtml(exercise.name) + '</option>').join("") + '</select></label>' +
     '<div class="field-pair"><label>Carga (kg)<input data-edit-index="' + index + '" name="weight" inputmode="decimal" value="' +
     escapeHtml(set.weight) + '"></label><label>Repetições<input data-edit-index="' + index + '" name="repetitions" inputmode="numeric" value="' +
-    escapeHtml(set.repetitions) + '"></label></div>' +
+    escapeHtml(set.repetitions) + '"></label></div><div class="history-pulley">' + renderHistoryPulley(edit, index) + '</div>' +
     '<button class="secondary" type="button" data-action="remove-history-set" data-edit-index="' + index + '"' +
     (edit.sets.length === 1 ? ' disabled' : '') + '>Remover série</button></fieldset>').join("");
   return '<form id="history-edit-form" class="history-editor" novalidate><div class="history-series history-edit-sets">' +
@@ -664,14 +781,23 @@ async function submitHistoryEdit() {
   const edit = historyEdit;
   const sync = cloudSync;
   if (!edit || edit.saving) return;
-  const sets = edit.sets.map(({ id, exerciseId, weight, repetitions }) => ({
-    id, exerciseId, weightKg: parseWeight(weight), repetitions: parseRepetitions(repetitions),
-  }));
+  const sets = edit.sets.map((set) => {
+    const { id, exerciseId, weight, repetitions } = set;
+    const ratio = historyPulley(edit, set);
+    const weightKg = parseWeight(weight);
+    return { id, exerciseId, weightKg: weightKg === null ? null : weightKg / (ratio ?? 1), repetitions: parseRepetitions(repetitions), ...(ratio && { pulley: ratio }) };
+  });
   const invalid = sets.findIndex((set) => set.weightKg === null || set.repetitions === null);
   if (invalid !== -1) {
     showNotice("Confirma a carga e as repetições da série " + (invalid + 1) + ".");
     const field = sets[invalid].weightKg === null ? "weight" : "repetitions";
     view.querySelector('input[data-edit-index="' + invalid + '"][name="' + field + '"]')?.focus();
+    return;
+  }
+  const unanswered = sets.findIndex((set) => needsPulley(edit.workout, set));
+  if (unanswered !== -1) {
+    showNotice("Indica as roldanas da série " + (unanswered + 1) + " antes de guardar.");
+    focusPulleyQuestion(unanswered);
     return;
   }
   if (!sync?.historyReady || !sync.workoutIds.has(edit.workout.id)) {
@@ -687,7 +813,7 @@ async function submitHistoryEdit() {
     if (saved) {
       if (state.history.includes(edit.workout)) {
         const workout = { ...edit.workout, sets };
-        receiveCloudState({ ...state, history: mergeHistory(state.history, [workout]) }, ["corpo"]);
+        receiveCloudState({ ...state, history: mergeHistory(state.history, [workout]) }, ["treino", "corpo"]);
       }
       if (route() === "historico") {
         render();
@@ -887,7 +1013,10 @@ function selectMuscle(id) {
 view.addEventListener("input", (event) => {
   const input = event.target;
   if (historyEdit && input.closest("#history-edit-form") && input.dataset.editIndex !== undefined) {
-    historyEdit.sets[Number(input.dataset.editIndex)][input.name] = input.value;
+    const set = historyEdit.sets[Number(input.dataset.editIndex)];
+    set[input.name] = input.value;
+    if (input.name === "exerciseId") set.pulley = editedPulley(historyEdit.workout, state.history, set.id, set.exerciseId);
+    updateHistoryPulleys();
     return;
   }
   if (input.id === "picker-search") {
@@ -902,13 +1031,17 @@ view.addEventListener("input", (event) => {
 function readSetForm(form) {
   ui.draft = { weight: form.elements.weight.value, repetitions: form.elements.repetitions.value };
   form.querySelector('[type="submit"]').disabled = !draftValid(ui.draft);
+  const summary = form.querySelector("#pulley-summary");
+  if (summary) summary.textContent = pulleySummary(Number(summary.dataset.pulley), ui.draft.weight);
 }
 
 // Leaves any edit and shows the fields for the next set of the open exercise.
-function showSetForm() {
-  ui.draft = null;
+function showSetForm(draft = null) {
+  ui.draft = draft;
   ui.editSetId = null;
+  ui.askPulley = false;
   render();
+  focusPulleyQuestion();
   const form = view.querySelector("#set-form");
   form?.scrollIntoView({ block: "nearest" });
   const submit = form?.querySelector('[type="submit"]');
@@ -929,15 +1062,19 @@ view.addEventListener("submit", (event) => {
     showNotice("Confirma a carga e introduz repetições inteiras positivas.");
     return;
   }
-  const values = { weightKg: parseWeight(ui.draft.weight), repetitions: parseRepetitions(ui.draft.repetitions) };
   const edited = editedSet();
+  // Save what the form shows, even if a sync changed the last answer meanwhile.
+  const pulley = Number(event.target.querySelector("#pulley-summary")?.dataset.pulley ?? 0);
+  const values = { weightKg: parseWeight(ui.draft.weight) / (pulley || 1), repetitions: parseRepetitions(ui.draft.repetitions), ...(pulley && { pulley }) };
   if (!edited && state.active.sets.length >= MAX_WORKOUT_SETS) {
     showNotice("Este treino atingiu o limite de " + MAX_WORKOUT_SETS + " séries.");
     return;
   }
   const sets = edited ? state.active.sets.map((set) => set === edited ? { ...set, ...values } : set)
     : [...state.active.sets, { id: makeId(), exerciseId: state.active.exerciseId, ...values }];
-  if (save({ ...state, active: { ...state.active, sets } })) showSetForm();
+  if (!save({ ...state, active: { ...state.active, sets } })) return;
+  if (!edited) delete ui.pulleys[state.active.exerciseId];
+  showSetForm();
 });
 
 view.addEventListener("click", (event) => {
@@ -975,18 +1112,57 @@ view.addEventListener("click", (event) => {
   } else if (action === "edit-set" && state.active) {
     ui.editSetId = ui.editSetId === target.dataset.setId ? null : target.dataset.setId;
     ui.draft = null;
+    ui.askPulley = false;
     render();
     view.querySelector("#set-form")?.scrollIntoView({ block: "nearest" });
     focusById(target.dataset.focusId);
+  } else if (historyEdit && target.dataset.editIndex !== undefined && ["ask-pulley", "choose-pulley", "cancel-pulley"].includes(action)) {
+    const index = Number(target.dataset.editIndex);
+    if (action === "choose-pulley") historyEdit.pulleys[historyEdit.sets[index].exerciseId] = Number(target.dataset.ratio);
+    historyEdit.askPulley = action === "ask-pulley" ? index : null;
+    updateHistoryPulleys();
+    if (action === "ask-pulley") focusPulleyQuestion(index);
+    else focusById("ask-pulley-" + index);
+  } else if (action === "ask-pulley") {
+    ui.askPulley = true;
+    render();
+    view.querySelector(".pulley-question")?.scrollIntoView({ block: "nearest" });
+    view.querySelector('.pulley-options [aria-pressed="true"]')?.focus({ preventScroll: true });
+  } else if (action === "choose-pulley" && state.active) {
+    const pulley = Number(target.dataset.ratio);
+    const { exerciseId, sets } = state.active;
+    if (setsWithOtherPulley(sets, exerciseId, pulley).length) {
+      ui.askPulley = pulley;
+      render();
+      focusPulleyQuestion();
+      return;
+    }
+    ui.pulleys[exerciseId] = pulley;
+    showSetForm(ui.draft);
+  } else if (action === "apply-pulley" && state.active) {
+    const pulley = ui.askPulley;
+    const { exerciseId, sets } = state.active;
+    const active = { ...state.active, sets: sets.map((set) => set.exerciseId === exerciseId
+      ? { ...set, weightKg: stackWeight(set) / pulley, pulley } : set) };
+    if (target.dataset.scope === "all" && !save({ ...state, active })) return;
+    ui.pulleys[exerciseId] = pulley;
+    showSetForm(ui.draft);
+  } else if (action === "cancel-pulley") {
+    showSetForm(ui.draft);
   } else if (action === "cancel-set-edit") {
     showSetForm();
   } else if (action === "remove-set" && editedSet()) {
     const active = { ...state.active, sets: state.active.sets.filter((set) => set.id !== ui.editSetId) };
-    if (save({ ...state, active })) showSetForm();
+    const pulley = currentPulley();
+    if (save({ ...state, active })) {
+      if (pulley) ui.pulleys[active.exerciseId] = pulley;
+      showSetForm();
+    }
   } else if (action === "finish-workout" && state.active?.sets.length) {
     const completed = { ...state.active, completedAt: new Date().toISOString() };
     const history = [completed, ...state.history.filter((workout) => workout.id !== completed.id)];
     if (update({ ...state, active: null, history, selectedWorkoutId: completed.id }, "Treino concluído e guardado.")) {
+      ui.pulleys = {};
       location.hash = "#historico";
     }
   } else if (action === "open-history") {
@@ -998,8 +1174,8 @@ view.addEventListener("click", (event) => {
   } else if (action === "edit-history") {
     const workout = state.history.find((entry) => entry.id === state.selectedWorkoutId);
     if (!workout) return;
-    historyEdit = { workout, saving: false, sets: workout.sets.map(({ id, exerciseId, weightKg, repetitions }) =>
-      ({ id, exerciseId, weight: String(weightKg), repetitions: String(repetitions) })) };
+    historyEdit = { workout, saving: false, pulleys: {}, askPulley: null, sets: workout.sets.map((set) =>
+      ({ ...set, weight: String(stackWeight(set)), repetitions: String(set.repetitions) })) };
     render();
     view.querySelector("#history-edit-form select")?.focus();
   } else if (action === "cancel-history-edit" && !historyEdit?.saving) {
@@ -1012,12 +1188,14 @@ view.addEventListener("click", (event) => {
       showNotice("Este treino atingiu o limite de " + MAX_WORKOUT_SETS + " séries.");
       return;
     }
-    sets.push({ id: makeId(), exerciseId: sets.at(-1).exerciseId, weight: "", repetitions: "" });
+    const added = { id: makeId(), exerciseId: sets.at(-1).exerciseId, weight: "", repetitions: "" };
+    sets.push({ ...added, pulley: editedPulley(historyEdit.workout, state.history, added.id, added.exerciseId) });
     render();
     view.querySelector('input[name="weight"][data-edit-index="' + (sets.length - 1) + '"]')?.focus();
   } else if (action === "remove-history-set" && historyEdit && !historyEdit.saving && historyEdit.sets.length > 1) {
     const index = Number(target.dataset.editIndex);
     historyEdit.sets.splice(index, 1);
+    historyEdit.askPulley = null;
     render();
     view.querySelector('select[data-edit-index="' + Math.min(index, historyEdit.sets.length - 1) + '"]')?.focus();
   } else if (action === "body-side") {
