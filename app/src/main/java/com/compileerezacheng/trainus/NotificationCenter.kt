@@ -13,6 +13,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.compileerezacheng.trainus.data.VerifiedLogin
+import com.compileerezacheng.trainus.ui.body.isBodyFigurePending
 import com.compileerezacheng.trainus.ui.withAppLanguage
 import com.google.firebase.auth.FirebaseAuth
 import java.util.Calendar
@@ -95,12 +97,16 @@ internal object NotificationCenter {
     fun activateAccount(context: Context, uid: String?) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val oldUid = prefs.getString(ACTIVE_UID, null)
+        if (oldUid != null && oldUid != uid) {
+            cancelReminder(context, oldUid)
+            NotificationManagerCompat.from(context).cancelAll()
+            clearAccountData(context, oldUid)
+        }
         if (uid == null) {
-            oldUid?.let { cancelReminder(context, it) }
+            VerifiedLogin.signedOut(context)
             prefs.edit().remove(ACTIVE_UID).apply()
             return
         }
-        if (oldUid != null && oldUid != uid) cancelReminder(context, oldUid)
         prefs.edit().putString(ACTIVE_UID, uid).apply()
         val settings = preferences(context, uid)
         if (settings.workoutReminder) scheduleReminder(context, uid, settings)
@@ -137,7 +143,7 @@ internal object NotificationCenter {
     fun showSocialPush(context: Context, data: Map<String, String>) {
         val uid = data["uid"] ?: return
         val eventId = data["eventId"]?.takeIf(String::isNotBlank) ?: return
-        if (appInForeground || FirebaseAuth.getInstance().currentUser?.uid != uid) return
+        if (appInForeground || FirebaseAuth.getInstance().currentUser?.uid != uid || !VerifiedLogin.isFor(context, uid)) return
         val localized = context.withAppLanguage()
         val settings = preferences(localized, uid)
         createChannels(localized)
@@ -170,11 +176,14 @@ internal object NotificationCenter {
 
     fun rescheduleActiveReminder(context: Context) {
         val uid = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(ACTIVE_UID, null) ?: return
-        if (FirebaseAuth.getInstance().currentUser?.uid == uid && preferences(context, uid).workoutReminder) {
-            scheduleReminder(context, uid, preferences(context, uid))
-        } else {
-            activateAccount(context, null)
-        }
+        activateAccount(context, uid.takeIf { FirebaseAuth.getInstance().currentUser?.uid == uid })
+    }
+
+    /** Clears what Firebase can restore. The workouts exist only on this device, so they always stay. */
+    private fun clearAccountData(context: Context, uid: String) {
+        context.getSharedPreferences("profile-cache", Context.MODE_PRIVATE).edit()
+            .remove("$uid.nick").remove("$uid.photoGeneration").apply()
+        if (!context.isBodyFigurePending(uid)) context.deleteSharedPreferences("body-$uid")
     }
 
     fun notificationsAllowed(context: Context) =

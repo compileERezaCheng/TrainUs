@@ -2,6 +2,7 @@ package com.compileerezacheng.trainus.data
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import com.compileerezacheng.trainus.domain.AccountProfile
 import com.compileerezacheng.trainus.domain.Friendship
 import com.compileerezacheng.trainus.domain.GroupInviteCode
@@ -56,6 +57,11 @@ import kotlinx.coroutines.flow.transformLatest
 
 @OptIn(ExperimentalCoroutinesApi::class)
 private val bodyWrites = Mutex()
+
+private const val MESSAGE_INTERVAL_MS = 2_000L
+private const val FRIEND_REQUEST_INTERVAL_MS = 60 * 60_000L
+private val messageWrites = Mutex()
+private var lastMessageAt = -MESSAGE_INTERVAL_MS
 
 internal class FirebaseSocialRepository(
     context: Context,
@@ -399,10 +405,20 @@ internal class FirebaseSocialRepository(
 
     suspend fun requestFriend(toUid: String) {
         val fromUid = account().uid
-        db.collection("friendships").document("$fromUid:$toUid").set(mapOf(
-            "fromUid" to fromUid, "toUid" to toUid, "uids" to listOf(fromUid, toUid), "accepted" to false,
-            "createdAt" to FieldValue.serverTimestamp(),
-        )).awaitResult()
+        val limit = db.collection("friendRequestLimits").document("$fromUid:$toUid")
+        try {
+            db.batch().set(db.collection("friendships").document("$fromUid:$toUid"), mapOf(
+                "fromUid" to fromUid, "toUid" to toUid, "uids" to listOf(fromUid, toUid), "accepted" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+            )).set(limit, mapOf("sentAt" to FieldValue.serverTimestamp())).commit().awaitResult()
+        } catch (failure: FirebaseFirestoreException) {
+            if (failure.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw failure
+            val sentAt = limit.get(Source.SERVER).awaitResult().getTimestamp("sentAt")?.toDate()?.time ?: throw failure
+            val wait = sentAt + FRIEND_REQUEST_INTERVAL_MS - System.currentTimeMillis()
+            if (wait <= 0) throw failure
+            val minutes = ((wait + 59_999) / 60_000).coerceAtMost(60)
+            throw SocialOperationException(R.string.friend_request_wait, minutes)
+        }
     }
 
     suspend fun acceptFriend(id: String) {
@@ -441,10 +457,22 @@ internal class FirebaseSocialRepository(
         db.runTransaction { transaction ->
             val current = transaction.get(ref)
             val summary = current.toGroup()
-            if (!summary.isAdmin(uid)) throw SocialOperationException(R.string.group_admin_required)
+            if (summary.ownerUid != uid) throw SocialOperationException(R.string.group_owner_required)
             if (memberUid !in current.ids("memberIds")) throw SocialOperationException(R.string.group_member_unavailable)
             if (!summary.isAdmin(memberUid)) {
                 transaction.update(ref, "adminIds", FieldValue.arrayUnion(memberUid))
+            }
+        }.awaitResult()
+    }
+
+    suspend fun demoteGroupAdmin(groupId: String, memberUid: String) {
+        val uid = account().uid
+        val ref = group(groupId)
+        db.runTransaction { transaction ->
+            val summary = transaction.get(ref).toGroup()
+            if (summary.ownerUid != uid) throw SocialOperationException(R.string.group_owner_required)
+            if (memberUid in summary.adminIds) {
+                transaction.update(ref, "adminIds", FieldValue.arrayRemove(memberUid))
             }
         }.awaitResult()
     }
@@ -459,6 +487,7 @@ internal class FirebaseSocialRepository(
             if (memberUid == summary.ownerUid || memberUid == uid || memberUid !in current.ids("memberIds")) {
                 throw SocialOperationException(R.string.group_member_unavailable)
             }
+            if (!summary.canRemove(uid, memberUid)) throw SocialOperationException(R.string.group_owner_required)
             val updates = mutableMapOf<String, Any>("memberIds" to FieldValue.arrayRemove(memberUid))
             if (memberUid in summary.adminIds) updates["adminIds"] = FieldValue.arrayRemove(memberUid)
             transaction.update(ref, updates)
@@ -492,15 +521,25 @@ internal class FirebaseSocialRepository(
     suspend fun sendMessage(groupId: String, messageId: String, text: String) {
         val uid = account().uid
         val ref = messages(groupId).document(messageId)
-        db.runTransaction { transaction ->
-            if (!transaction.get(ref).exists()) {
-                val nick = checkNotNull(transaction.get(profile(uid)).getString("nick"))
-                transaction.set(ref, mapOf(
-                    "authorUid" to uid, "authorNick" to nick, "text" to text,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                ))
+        messageWrites.withLock {
+            delay(lastMessageAt + MESSAGE_INTERVAL_MS - SystemClock.elapsedRealtime())
+            try {
+                db.runTransaction { transaction ->
+                    if (!transaction.get(ref).exists()) {
+                        val nick = checkNotNull(transaction.get(profile(uid)).getString("nick"))
+                        transaction.set(ref, mapOf(
+                            "authorUid" to uid, "authorNick" to nick, "text" to text,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                        ))
+                        transaction.set(db.collection("messageLimits").document(uid), mapOf(
+                            "groupId" to groupId, "messageId" to messageId, "sentAt" to FieldValue.serverTimestamp(),
+                        ))
+                    }
+                }.awaitResult()
+            } finally {
+                lastMessageAt = SystemClock.elapsedRealtime()
             }
-        }.awaitResult()
+        }
     }
 
     suspend fun readProfilePhoto(path: String, generation: String? = null): ByteArray {
@@ -666,4 +705,4 @@ internal sealed interface GroupLoadState {
     data object Unavailable : GroupLoadState
 }
 
-internal class SocialOperationException(val messageRes: Int) : Exception()
+internal class SocialOperationException(val messageRes: Int, vararg val arguments: Any) : Exception()

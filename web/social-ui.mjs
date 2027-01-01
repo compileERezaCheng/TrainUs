@@ -132,6 +132,7 @@ export function socialUi(root, { db, sdk, user, escape: e, notice }) {
     if (!group) return backHeading("Grupo", "#grupos", "Voltar aos grupos") +
       empty(model.loading ? "A carregar grupo…" : "O grupo já não está disponível.");
     const admin = isGroupAdmin(group, user.uid);
+    const owner = group.ownerUid === user.uid;
     const chat = groupUrl(group.id);
     const details = groupUrl(group.id, "/detalhes");
     if (subpage === "editar") {
@@ -146,8 +147,8 @@ export function socialUi(root, { db, sdk, user, escape: e, notice }) {
         return '<article class="social-row"><a class="social-person" href="' + profileUrl(id) + '">' +
           photo(profile.photo, profile.nick) + '<span><strong>' + e(profile.nick) + '</strong>' +
           (privileged ? '<small>' + (id === group.ownerUid ? "Dono" : "Responsável") + '</small>' : '') + '</span></a>' +
-          (admin && id !== user.uid && id !== group.ownerUid ? '<div class="social-actions">' +
-            (!privileged ? button("Promover", "promote", id) : '') + button("Remover", "kick", id) + '</div>' : '') + '</article>';
+          (id !== user.uid && (owner || (admin && !privileged)) ? '<div class="social-actions">' +
+            (owner ? button(privileged ? "Despromover" : "Promover", privileged ? "demote" : "promote", id) : '') + button("Remover", "kick", id) + '</div>' : '') + '</article>';
       }).join("");
       return backHeading("Informa\u00e7\u00f5es do grupo", chat, "Voltar ao chat", admin ? link("Editar", groupUrl(group.id, "/editar")) : "") +
         '<section class="panel social-panel"><div class="social-group-info">' + photo(group.photo, group.name) +
@@ -534,6 +535,7 @@ export function socialUi(root, { db, sdk, user, escape: e, notice }) {
         break;
       }
       case "promote": await store.promote(routeId, id); break;
+      case "demote": await store.demote(routeId, id); break;
       case "kick": await store.removeMember(routeId, id); break;
       case "leave": await store.leaveGroup(routeId); if (active()) location.hash = "#grupos"; break;
       case "older": {

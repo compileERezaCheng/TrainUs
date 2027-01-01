@@ -9,6 +9,7 @@ const {
   arrayRemove, arrayUnion, Bytes, collection, connectFirestoreEmulator, deleteDoc, doc, endAt, getDocFromServer, getDocsFromServer,
   getFirestore, limit, orderBy, query, runTransaction, serverTimestamp, setDoc, startAt, updateDoc, where, writeBatch,
 } = require("firebase/firestore");
+const { verifySession } = require("./mfa-session");
 
 const projectId = "demo-trainus";
 const denied = { code: "permission-denied" };
@@ -30,6 +31,7 @@ async function account(testContext, nick, createProfile = true) {
   const db = getFirestore(app);
   connectFirestoreEmulator(db, "127.0.0.1", 8080);
   const { user } = await createUserWithEmailAndPassword(auth, randomUUID() + "@trainus.test", "local-test-123");
+  await verifySession(user);
   const result = { db, uid: user.uid };
   if (createProfile) await setDoc(profile(result), { nick });
   return result;
@@ -85,6 +87,34 @@ async function leave(account, id) {
     transaction.set(entry, membershipData(ids.filter(groupId => groupId !== id), id));
   });
 }
+
+// A message or a friend request commits together with the document that starts its interval.
+function sendMessage(account, groupId, messageId, data, limitData = {}) {
+  const batch = writeBatch(account.db);
+  batch.set(doc(account.db, "groups", groupId, "messages", messageId), data);
+  batch.set(doc(account.db, "messageLimits", account.uid), {
+    groupId, messageId, sentAt: serverTimestamp(), ...limitData,
+  });
+  return batch.commit();
+}
+
+function requestFriend(account, toUid) {
+  const id = account.uid + ":" + toUid;
+  const batch = writeBatch(account.db);
+  batch.set(doc(account.db, "friendships", id), {
+    fromUid: account.uid, toUid, uids: [account.uid, toUid], accepted: false, createdAt: serverTimestamp(),
+  });
+  batch.set(doc(account.db, "friendRequestLimits", id), { sentAt: serverTimestamp() });
+  return batch.commit();
+}
+
+function adminDb(testContext) {
+  const admin = initializeAdminApp({ projectId }, randomUUID());
+  testContext.after(() => deleteAdminApp(admin));
+  return getAdminFirestore(admin);
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("creates and edits a profile and checks who can read its image", async (t) => {
   const owner = await account(t, "", false);
@@ -148,11 +178,12 @@ test("secures group details, invitations, photos, chat and owner transfer", asyn
   await assert.rejects(getDocFromServer(doc(outsider.db, groupAvatar.path)), denied);
   await assert.rejects(updateDoc(doc(guest.db, groupAvatar.path), { image }), denied);
 
-  const messagePath = ["groups", id, "messages", randomUUID()];
+  const messageId = randomUUID();
+  const messagePath = ["groups", id, "messages", messageId];
   const content = { authorUid: guest.uid, authorNick: "Guest", text: "Hello", createdAt: serverTimestamp() };
-  await assert.rejects(setDoc(doc(outsider.db, ...messagePath), content), denied);
-  await assert.rejects(setDoc(doc(guest.db, ...messagePath), { ...content, authorNick: "Forged" }), denied);
-  await setDoc(doc(guest.db, ...messagePath), content);
+  await assert.rejects(sendMessage(outsider, id, messageId, { ...content, authorUid: outsider.uid }), denied);
+  await assert.rejects(sendMessage(guest, id, messageId, { ...content, authorNick: "Forged" }), denied);
+  await sendMessage(guest, id, messageId, content);
   assert.equal((await getDocFromServer(doc(owner.db, ...messagePath))).get("authorUid"), guest.uid);
 
   await leave(owner, id);
@@ -216,9 +247,21 @@ test("delegates group administration and protects the owner during removals", as
   }), denied);
   await assert.rejects(getDocFromServer(membership(admin, member.uid)), denied);
 
-  await updateDoc(group(admin, id), { adminIds: arrayUnion(member.uid) });
+  await assert.rejects(updateDoc(group(admin, id), { adminIds: arrayUnion(member.uid) }), denied);
+  await updateDoc(group(owner, id), { adminIds: arrayUnion(member.uid) });
+  await assert.rejects(kick(owner, member), denied);
   await assert.rejects(kick(admin, member), denied);
-  await kick(admin, member, { adminIds: arrayRemove(member.uid) });
+  await assert.rejects(kick(admin, member, { adminIds: arrayRemove(member.uid) }), denied);
+  for (const uid of [member.uid, admin.uid]) {
+    await assert.rejects(updateDoc(group(admin, id), { adminIds: arrayRemove(uid) }), denied);
+  }
+  await updateDoc(group(owner, id), { adminIds: arrayRemove(member.uid) });
+  assert.deepEqual((await getDocFromServer(group(owner, id))).get("adminIds"), [admin.uid]);
+  await assert.rejects(updateDoc(group(member, id), { name: "Demoted" }), denied);
+  await updateDoc(group(owner, id), { adminIds: arrayUnion(member.uid) });
+  await assert.rejects(updateDoc(group(owner, id), { adminIds: [] }), denied);
+  await assert.rejects(updateDoc(group(owner, id), { adminIds: [member.uid, admin.uid] }), denied);
+  await kick(owner, member, { adminIds: arrayRemove(member.uid) });
   assert.deepEqual(idsOf(await getDocFromServer(membership(member))), [otherId]);
   await assert.rejects(getDocFromServer(group(member, id)), denied);
   assert.deepEqual((await getDocFromServer(group(owner, id))).get("adminIds"), [admin.uid]);
@@ -271,8 +314,9 @@ test("keeps ranks private by default and supports discovery, friendship and publ
   await assert.rejects(setDoc(ranks(friend), summary), denied);
 
   const friendship = (account) => doc(account.db, "friendships", owner.uid + ":" + friend.uid);
-  const request = { fromUid: owner.uid, toUid: friend.uid, uids: [owner.uid, friend.uid], accepted: false };
-  await setDoc(friendship(owner), request);
+  await requestFriend(owner, friend.uid);
+  const request = (await getDocFromServer(friendship(owner))).data();
+  assert.equal(request.accepted, false);
   const inbox = (account) => query(collection(account.db, "friendships"), where("uids", "array-contains", friend.uid));
   const received = await getDocsFromServer(inbox(friend));
   assert.deepEqual(received.docs.find((entry) => entry.id === friendship(friend).id)?.data(), request);
@@ -297,10 +341,7 @@ test("keeps ranks private by default and supports discovery, friendship and publ
   const results = await getDocsFromServer(query(directory, orderBy("searchNick"), startAt("ow"), endAt("ow\uf8ff"), limit(20)));
   assert.ok(results.docs.some((result) => result.id === owner.uid));
 
-  const outsideRequest = doc(outsider.db, "friendships", outsider.uid + ":" + owner.uid);
-  await setDoc(outsideRequest, {
-    fromUid: outsider.uid, toUid: owner.uid, uids: [outsider.uid, owner.uid], accepted: false,
-  });
+  await requestFriend(outsider, owner.uid);
   await assert.rejects(getDocFromServer(ranks(outsider)), denied);
   await updateDoc(listing(owner), { bodyPublic: true });
   assert.deepEqual((await getDocFromServer(ranks(outsider))).data(), summary);
@@ -366,4 +407,69 @@ test("cleans expired chat days while protecting recent messages and other groups
   await deleteDoc(recent);
   await assert.rejects(deleteDoc(today), denied);
   assert.equal((await getDocFromServer(today)).exists(), true);
+});
+
+test("limits each author to one message every two seconds across groups", async (t) => {
+  const author = await account(t, "Author");
+  const other = await account(t, "Other");
+  const [first, second] = [await createGroup(author, "First"), await createGroup(author, "Second")];
+  await join(other, await share(author, first));
+  const message = (from, nick) => ({ authorUid: from.uid, authorNick: nick, text: "Hello", createdAt: serverTimestamp() });
+  const send = (groupId = first, limitData) => sendMessage(author, groupId, randomUUID(), message(author, "Author"), limitData);
+  const limitRef = doc(author.db, "messageLimits", author.uid);
+
+  await assert.rejects(setDoc(doc(author.db, "groups", first, "messages", randomUUID()), message(author, "Author")), denied);
+  await assert.rejects(send(first, { messageId: "another" }), denied);
+  await assert.rejects(send(first, { groupId: second }), denied);
+  await assert.rejects(send(first, { sentAt: new Date(0) }), denied);
+  await assert.rejects(send(first, { extra: true }), denied);
+  const two = writeBatch(author.db);
+  const ids = [randomUUID(), randomUUID()];
+  for (const id of ids) two.set(doc(author.db, "groups", first, "messages", id), message(author, "Author"));
+  two.set(limitRef, { groupId: first, messageId: ids[0], sentAt: serverTimestamp() });
+  await assert.rejects(two.commit(), denied);
+
+  const parallel = await Promise.allSettled([send(), send(), send(second)]);
+  assert.equal(parallel.filter(result => result.status === "fulfilled").length, 1);
+  await sendMessage(other, first, randomUUID(), message(other, "Other"));
+  await assert.rejects(send(second), denied);
+  await assert.rejects(deleteDoc(limitRef), denied);
+  await assert.rejects(setDoc(doc(other.db, "messageLimits", author.uid), {
+    groupId: first, messageId: "x", sentAt: serverTimestamp(),
+  }), denied);
+  await wait(2100);
+  await send(second);
+});
+
+test("limits friend requests to the same person to one per hour, even after cancelling", async (t) => {
+  const db = adminDb(t);
+  const sender = await account(t, "Sender");
+  const receiver = await account(t, "Receiver");
+  const third = await account(t, "Third");
+  const id = sender.uid + ":" + receiver.uid;
+  const request = (from) => doc(from.db, "friendships", id);
+  const limitRef = (from) => doc(from.db, "friendRequestLimits", id);
+  const data = {
+    fromUid: sender.uid, toUid: receiver.uid, uids: [sender.uid, receiver.uid], accepted: false, createdAt: serverTimestamp(),
+  };
+
+  await assert.rejects(setDoc(request(sender), data), denied);
+  await assert.rejects(setDoc(limitRef(sender), { sentAt: serverTimestamp() }), denied);
+  await requestFriend(sender, receiver.uid);
+  assert.ok((await getDocFromServer(limitRef(sender))).exists());
+  await assert.rejects(getDocFromServer(limitRef(receiver)), denied);
+  await assert.rejects(deleteDoc(limitRef(sender)), denied);
+
+  await deleteDoc(request(sender));
+  await assert.rejects(requestFriend(sender, receiver.uid), denied);
+  await assert.rejects(setDoc(request(sender), data), denied);
+  await requestFriend(sender, third.uid);
+  await requestFriend(receiver, sender.uid);
+  await deleteDoc(doc(sender.db, "friendships", receiver.uid + ":" + sender.uid));
+
+  const age = (minutes) => db.doc(limitRef(sender).path).set({ sentAt: Timestamp.fromMillis(Date.now() - minutes * 60_000) });
+  await age(59);
+  await assert.rejects(requestFriend(sender, receiver.uid), denied);
+  await age(61);
+  await requestFriend(sender, receiver.uid);
 });

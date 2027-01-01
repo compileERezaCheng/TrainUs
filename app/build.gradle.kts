@@ -33,14 +33,16 @@ android {
         applicationId = packageName
         minSdk = 24
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.1.4"
+        versionCode = 10
+        versionName = "0.1.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "FIREBASE_PROJECT_ID", quoteBuildConfig(firebaseProjectId))
         buildConfigField("String", "FIREBASE_APP_ID", quoteBuildConfig(firebaseAppId))
         buildConfigField("String", "FIREBASE_SENDER_ID", quoteBuildConfig(firebaseSenderId))
         buildConfigField("String", "FIREBASE_API_KEY", quoteBuildConfig(firebaseKey))
+        buildConfigField("String", "MFA_URL", quoteBuildConfig(envValue("MFA_URL", "")))
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", quoteBuildConfig(envValue("GOOGLE_WEB_CLIENT_ID", "")))
         buildConfigField("boolean", "FIREBASE_USE_EMULATORS", "false")
         buildConfigField("boolean", "SOCIAL_PUSH_ENABLED", providers.gradleProperty("trainusSocialPush")
             .orElse((firebaseProjectId != demoProject).toString()).get().toBooleanStrict().toString())
@@ -53,11 +55,17 @@ android {
                 buildConfigField("String", "FIREBASE_APP_ID", quoteBuildConfig(demoAppId))
                 buildConfigField("String", "FIREBASE_SENDER_ID", quoteBuildConfig(demoAppId.split(':')[1]))
                 buildConfigField("String", "FIREBASE_API_KEY", quoteBuildConfig(demoKey))
+                // npm run start:mfa, from functions/
+                buildConfigField("String", "MFA_URL", quoteBuildConfig("http://10.0.2.2:9199"))
                 buildConfigField("boolean", "FIREBASE_USE_EMULATORS", "true")
             }
         }
+        // APK to distribute: .\gradlew.bat :app:assembleRelease
+        // It keeps the key of the APKs already installed (~/.android/debug.keystore), so it updates them
+        // without losing the local workouts. Android rejects the update if the key changes.
         release {
             isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
             buildConfigField("boolean", "FIREBASE_USE_EMULATORS", "false")
             optimization {
                 enable = false
@@ -86,6 +94,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+    implementation(libs.googleid)
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.messaging)

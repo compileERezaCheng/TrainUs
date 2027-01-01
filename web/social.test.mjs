@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatCutoff, groupAfterLeaving, INVITE_PATTERN, isGroupAdmin, socialStore } from "./social-store.mjs";
+import { chatCutoff, groupAfterLeaving, INVITE_PATTERN, isGroupAdmin, socialStore, validAvatar } from "./social-store.mjs";
 import { socialRoute, socialUi } from "./social-ui.mjs";
 
 const groupId = "abcdefghijklmnopqrst";
@@ -87,6 +87,59 @@ test("rotation of a departing owner and chat retention match the Android model",
   assert.equal(chatCutoff(7, Date.parse("2026-12-04T20:00:00Z")), Date.parse("2026-11-28T00:00:00Z"));
 });
 
+test("avatars are checked before the browser decodes them", () => {
+  const jpeg = (width, height) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0,
+    0xff, 0xc0, 0, 11, 8, height >> 8, height & 255, width >> 8, width & 255, 1, 1, 0x11, 0, 0xff, 0xd9]);
+  assert.equal(validAvatar(jpeg(256, 144)), true);
+  assert.equal(validAvatar(jpeg(257, 10)), false);
+  assert.equal(validAvatar(jpeg(20000, 20000)), false);
+  assert.equal(validAvatar(jpeg(0, 10)), false);
+  assert.equal(validAvatar(jpeg(256, 144).slice(0, 12)), false);
+  assert.equal(validAvatar(new TextEncoder().encode("<svg onload=alert(1)>")), false);
+  assert.equal(validAvatar(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), false);
+  assert.equal(validAvatar(undefined), false);
+});
+
+test("only the owner sees role changes and can remove an admin", async (t) => {
+  const previousDocument = globalThis.document;
+  globalThis.document = { activeElement: null };
+  t.after(() => { globalThis.document = previousDocument; });
+  const saved = { name: "Treino", timeZone: "Europe/Lisbon", ownerUid: "dono", memberIds: ["dono", "admin", "outro", "membro"], adminIds: ["admin", "outro"] };
+  const sdk = {
+    doc: (_, ...path) => ({ path: path.join("/"), id: path.at(-1) }), collection: () => ({}), query: () => ({}), where() {},
+    onSnapshot(ref, _options, next) {
+      if (ref.path === "groups/" + groupId) next({ id: groupId, exists: () => true, data: () => saved, metadata: {} });
+      return () => {};
+    },
+    getDocFromServer: async ({ id }) => ({ id, exists: () => false }),
+    runTransaction: (_db, run) => run({ get: async () => ({ data: () => saved }) }),
+  };
+  const actions = async (uid) => {
+    const root = { innerHTML: "", querySelector: () => null, addEventListener() {} };
+    const ui = socialUi(root, { db: {}, sdk, user: { uid }, escape: String, notice: assert.fail });
+    const hash = "#grupo/" + groupId + "/detalhes";
+    ui.show(hash, socialRoute(hash));
+    for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate);
+    ui.dispose();
+    return [...root.innerHTML.matchAll(/data-social-action="(promote|demote|kick)" data-id="(\w+)"/g)].map(([, action, id]) => action + " " + id);
+  };
+  assert.deepEqual(await actions("dono"), ["demote admin", "kick admin", "demote outro", "kick outro", "promote membro", "kick membro"]);
+  assert.deepEqual(await actions("admin"), ["kick membro"]);
+  assert.deepEqual(await actions("membro"), []);
+  const admin = socialStore({}, sdk, "admin");
+  await assert.rejects(admin.promote(groupId, "membro"), /reservada ao dono/);
+  await assert.rejects(admin.demote(groupId, "outro"), /reservada ao dono/);
+  await assert.rejects(admin.removeMember(groupId, "outro"), /reservada ao dono/);
+});
+
+test("a repeated friend request shows how long to wait", async () => {
+  const limit = { sentAt: { toMillis: () => Date.now() - 50 * 60000 } };
+  const denied = Object.assign(new Error("denied"), { code: "permission-denied" });
+  const sdk = { doc: (_, ...path) => ({ path }), collection() {}, serverTimestamp() {},
+    getDocFromServer: async () => ({ exists: () => true, data: () => limit }), runTransaction: async () => { throw denied; } };
+  await assert.rejects(socialStore({}, sdk, "ana").requestFriend("rui"), /daqui a 10 minutos/);
+});
+
 test("web operations use the existing membership, invite and message documents", async () => {
   const docs = new Map([
     ["profiles/ana", { nick: "Ana" }],
@@ -131,6 +184,12 @@ test("web operations use the existing membership, invite and message documents",
   await rui.sendMessage(groupId, "message-1", "Olá");
   await rui.sendMessage(groupId, "message-1", "Duplicada");
   assert.equal(docs.get("groups/" + groupId + "/messages/message-1").text, "Olá");
+  assert.deepEqual(Object.keys(docs.get("messageLimits/rui")), ["groupId", "messageId", "sentAt"]);
+  await rui.requestFriend("ana");
+  assert.deepEqual(Object.keys(docs.get("friendRequestLimits/rui:ana")), ["sentAt"]);
+  assert.equal(docs.get("friendships/rui:ana").accepted, false);
+  await ana.demote(groupId, "rui");
+  assert.deepEqual(docs.get("groups/" + groupId).adminIds, []);
   await ana.leaveGroup(groupId);
   assert.deepEqual(docs.get("groups/" + groupId).adminIds, []);
   assert.equal(docs.get("groups/" + groupId).ownerUid, "rui");

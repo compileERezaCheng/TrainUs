@@ -1,7 +1,26 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
+    function customSession() {
+      return request.auth.token.firebase.sign_in_provider == 'custom'
+        && request.auth.token.get('trainusSession', '').matches('^[a-f0-9]{32}$');
+    }
+    function verifiedSession() {
+      return customSession()
+        && exists(/databases/$(database)/documents/mfaSessions/$(request.auth.uid)/sessions/$(request.auth.token.trainusSession));
+    }
+    // Every sign-in needs a session verified by apps-script-auth, including Google. The token cannot show
+    // whether a linked Google account belongs to the owner of the account's email.
+    function signedIn() { return request.auth != null && verifiedSession(); }
+    // Only apps-script-auth writes this document, and it also uses this read to check ID tokens.
+    // mfaSessions/{uid}, loginCodes and mfaUsage match no rule, so clients cannot access them.
+    match /mfaSessions/{uid}/sessions/{session} {
+      allow get: if request.auth != null && request.auth.uid == uid && (
+        (customSession() && session == request.auth.token.trainusSession) ||
+        (request.auth.token.firebase.sign_in_provider in ['password', 'google.com']
+          && session == string(request.auth.token.auth_time) + '_' + request.auth.token.firebase.sign_in_provider)
+      );
+    }
     function chatRetentionDays() {
       let config = /databases/$(database)/documents/appConfig/chat;
       let days = exists(config) ? get(config).data.get('retentionDays', 7) : 7;
@@ -29,19 +48,38 @@ service cloud.firestore {
           // Clients check the ID against their catalog, so new exercises need no rules change.
           return value is string && value.matches('[a-z0-9-]{1,64}');
         }
+        function validSet(set, keys, ratios) {
+          return set.keys().hasOnly(keys) && set.id.matches('[a-zA-Z0-9_-]{1,128}') &&
+            set.exerciseId.matches('[a-z0-9-]{1,64}') && set.weightKg >= 0 && set.weightKg <= 1000000 &&
+            set.repetitions is int && set.repetitions > 0 && set.repetitions <= 2147483647 &&
+            set.get('pulley', 1) in ratios;
+        }
         function validSets(sets) {
-          // Rules cannot iterate over a list. Only the owner reads these, and clients validate each set.
-          return sets is list && sets.size() > 0 && sets.size() <= 100;
+          // Rules cannot iterate and stop at 1000 expressions per request, so a write can add or change
+          // at most 10 sets. Sets that are already stored are not checked again.
+          let changed = resource == null ? sets : sets.removeAll(resource.data.sets);
+          let count = changed.size();
+          let keys = ['id', 'exerciseId', 'weightKg', 'repetitions', 'pulley'];
+          let ratios = [1, 2, 4];
+          return sets is list && sets.size() > 0 && sets.size() <= 100 && count <= 10 &&
+            (count <= 0 || validSet(changed[0], keys, ratios)) && (count <= 1 || validSet(changed[1], keys, ratios)) &&
+            (count <= 2 || validSet(changed[2], keys, ratios)) && (count <= 3 || validSet(changed[3], keys, ratios)) &&
+            (count <= 4 || validSet(changed[4], keys, ratios)) && (count <= 5 || validSet(changed[5], keys, ratios)) &&
+            (count <= 6 || validSet(changed[6], keys, ratios)) && (count <= 7 || validSet(changed[7], keys, ratios)) &&
+            (count <= 8 || validSet(changed[8], keys, ratios)) && (count <= 9 || validSet(changed[9], keys, ratios));
         }
         function validWorkout() {
           return workoutId.size() <= 128 && workoutId.matches('[a-zA-Z0-9_-]+') &&
-          request.resource.data.keys().hasOnly(['startedAt', 'completedAt', 'exerciseId', 'sets']) &&
+          request.resource.data.keys().hasOnly(['startedAt', 'completedAt', 'exerciseId', 'sets', 'incomplete', 'editing']) &&
+          // Set while an upload or an edit of more than 10 sets still has writes to come.
+          request.resource.data.get('incomplete', true) == true &&
+          request.resource.data.get('editing', true) == true &&
           validWorkoutDate(request.resource.data.startedAt) && validWorkoutDate(request.resource.data.completedAt) &&
           validExercise(request.resource.data.exerciseId) && validSets(request.resource.data.sets);
         }
         allow create: if isSelf(uid) && validWorkout();
         allow update: if isSelf(uid) && validWorkout() &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sets']);
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sets', 'incomplete', 'editing']);
       }
     }
     function membership(uid) { return /databases/$(database)/documents/memberships/$(uid); }
@@ -53,8 +91,10 @@ service cloud.firestore {
     function groupAvatar(id) { return /databases/$(database)/documents/groups/$(id)/assets/avatar; }
     function hasGroup(path, id) { return exists(path) && id in get(path).data.groupIds; }
     function isMember(id) { return signedIn() && hasGroup(membership(request.auth.uid), id); }
+    // Callers check signedIn() first. Repeating it here would use up the 1000 expressions per request.
     function isGroupAdmin(id, data) {
-      return isMember(id) && (data.ownerUid == request.auth.uid || request.auth.uid in data.get('adminIds', []));
+      return hasGroup(membership(request.auth.uid), id) &&
+        (data.ownerUid == request.auth.uid || request.auth.uid in data.get('adminIds', []));
     }
     function sharesGroup(first, second) {
       return exists(membership(first)) && exists(membership(second)) &&
@@ -119,10 +159,21 @@ service cloud.firestore {
         id == request.auth.uid + ':' + request.resource.data.toUid &&
         request.resource.data.uids == [request.auth.uid, request.resource.data.toUid] &&
         request.resource.data.accepted == false &&
+        getAfter(friendRequestLimit(id)).data.sentAt == request.time &&
         exists(profile(request.auth.uid)) && exists(profile(request.resource.data.toUid)) &&
         !existsAfter(friendship(request.resource.data.toUid, request.auth.uid));
       allow update: if isSelf(resource.data.toUid) && resource.data.accepted == false &&
         request.resource.data.accepted == true && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['accepted']);
+    }
+    // One request per hour from the same sender to the same person. Clients cannot delete this document,
+    // so cancelling and sending again does not restart the interval.
+    function friendRequestLimit(id) { return /databases/$(database)/documents/friendRequestLimits/$(id); }
+    match /friendRequestLimits/{id} {
+      function isSender() { return signedIn() && id.split(':')[0] == request.auth.uid; }
+      allow get: if isSender();
+      allow create, update: if isSender() && existsAfter(/databases/$(database)/documents/friendships/$(id)) &&
+        request.resource.data.keys().hasOnly(['sentAt']) && request.resource.data.sentAt == request.time &&
+        (resource == null || request.time >= resource.data.sentAt + duration.value(1, 'h'));
     }
     match /bodyProfiles/{uid} {
       allow get: if isSelf(uid) || (signedIn() && (areFriends(uid) || publicBody(uid)));
@@ -202,7 +253,7 @@ service cloud.firestore {
     function adminRemovesGroup(uid, oldIds, data) {
       let id = data.changedGroupId;
       let current = get(group(id)).data;
-      return !isSelf(uid) && isGroupAdmin(id, current) && uid != current.ownerUid &&
+      return isGroupAdmin(id, current) && uid != current.ownerUid &&
         removesGroup(uid, oldIds, data);
     }
     match /memberships/{uid} {
@@ -210,8 +261,9 @@ service cloud.firestore {
       allow create: if isSelf(uid) && existsAfter(profile(uid)) && validMembership(request.resource.data) &&
         addsGroup(uid, [], request.resource.data);
       allow update: if signedIn() && validMembership(request.resource.data) &&
-        ((isSelf(uid) && (addsGroup(uid, resource.data.groupIds, request.resource.data) ||
-          removesGroup(uid, resource.data.groupIds, request.resource.data))) ||
+        (request.auth.uid == uid ?
+          (addsGroup(uid, resource.data.groupIds, request.resource.data) ||
+            removesGroup(uid, resource.data.groupIds, request.resource.data)) :
           adminRemovesGroup(uid, resource.data.groupIds, request.resource.data));
     }
 
@@ -287,14 +339,15 @@ service cloud.firestore {
         hasGroup(membership(uid), id) && !(id in memberships.groupIds) &&
         memberships.changedGroupId == id;
     }
-    function validPromotion(id) {
+    function validRoleChange(id) {
       let before = resource.data.get('adminIds', []);
-      let after = request.resource.data.adminIds;
+      let after = request.resource.data.get('adminIds', []);
       let added = after.removeAll(before);
-      return isGroupAdmin(id, resource.data) && added.size() == 1 &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adminIds']) &&
-        added[0] in resource.data.memberIds && added[0] != resource.data.ownerUid &&
-        appends(before, after, added[0]);
+      let removed = before.removeAll(after);
+      return resource.data.ownerUid == request.auth.uid && (
+        (added.size() == 1 && added[0] in resource.data.memberIds && added[0] != request.auth.uid &&
+          appends(before, after, added[0])) ||
+        (removed.size() == 1 && after == before.removeAll(removed)));
     }
     function kickedMembership(id, uid) {
       let path = membership(uid);
@@ -305,17 +358,34 @@ service cloud.firestore {
       let data = request.resource.data;
       let removed = resource.data.memberIds.removeAll(data.memberIds);
       return isGroupAdmin(id, resource.data) && removed.size() == 1 &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'adminIds']) &&
+        data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'adminIds']) &&
         removed[0] != resource.data.ownerUid && removed[0] != request.auth.uid &&
+        (resource.data.ownerUid == request.auth.uid || !(removed[0] in resource.data.get('adminIds', []))) &&
         data.memberIds == resource.data.memberIds.removeAll(removed) &&
         data.get('adminIds', []) == resource.data.get('adminIds', []).removeAll(removed) &&
         !existsAfter(activeInvitation(id)) && kickedMembership(id, removed[0]);
     }
+    function validGroupUpdate(id) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['name', 'photoGeneration']) ? validGroupEdit(id) :
+        changed.hasOnly(['adminIds']) ? validRoleChange(id) :
+        !(request.auth.uid in resource.data.memberIds) ? validJoin(id) :
+        !(request.auth.uid in request.resource.data.memberIds) ? validLeave(id) : validKick(id);
+    }
+    // One message every 2 seconds from the same author, across all groups. The document names the message
+    // it was written with, so a batch cannot use it for several.
+    function messageLimit(uid) { return /databases/$(database)/documents/messageLimits/$(uid); }
+    match /messageLimits/{uid} {
+      allow create, update: if isSelf(uid) &&
+        request.resource.data.keys().hasOnly(['groupId', 'messageId', 'sentAt']) &&
+        validGroupId(request.resource.data.groupId) && validText(request.resource.data.messageId, 128) &&
+        request.resource.data.sentAt == request.time &&
+        (resource == null || request.time >= resource.data.sentAt + duration.value(2, 's'));
+    }
     match /groups/{groupId} {
       allow get: if isMember(groupId);
       allow create: if signedIn() && validGroupCreate(groupId);
-      allow update: if signedIn() && (validGroupEdit(groupId) || validJoin(groupId) || validLeave(groupId) ||
-        validPromotion(groupId) || validKick(groupId));
+      allow update: if signedIn() && validGroupUpdate(groupId);
 
       match /assets/invitation {
         function canManageInvitation() {
@@ -341,7 +411,11 @@ service cloud.firestore {
         allow list: if isMember(groupId) && resource.data.createdAt >= chatCutoff() && request.query.limit <= 50;
         allow delete: if isMember(groupId) &&
           (resource == null || resource.data.createdAt < chatCutoff());
-        allow create: if isMember(groupId) &&
+        function startsInterval() {
+          let limit = getAfter(messageLimit(request.auth.uid)).data;
+          return limit.sentAt == request.time && limit.groupId == groupId && limit.messageId == messageId;
+        }
+        allow create: if isMember(groupId) && startsInterval() &&
           request.resource.data.keys().hasOnly(['authorUid', 'authorNick', 'text', 'createdAt']) &&
           request.resource.data.authorUid == request.auth.uid &&
           request.resource.data.authorNick == get(profile(request.auth.uid)).data.nick &&

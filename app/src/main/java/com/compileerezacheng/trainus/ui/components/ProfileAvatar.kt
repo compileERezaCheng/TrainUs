@@ -1,6 +1,5 @@
 package com.compileerezacheng.trainus.ui.components
 
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +28,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.compileerezacheng.trainus.R
 import com.compileerezacheng.trainus.data.FirebaseSocialRepository
+import com.compileerezacheng.trainus.data.decodeAvatar
 import com.compileerezacheng.trainus.data.readAvatarPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +52,7 @@ internal fun ProfileAvatar(
             if (preview != null) readAvatarPreview(context.contentResolver, preview).asImageBitmap()
             else photoPath?.let {
                 val bytes = repository.readProfilePhoto(it, photoGeneration)
-                withContext(Dispatchers.IO) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
+                withContext(Dispatchers.IO) { decodeAvatar(bytes)?.asImageBitmap() }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -16,6 +16,15 @@ import kotlinx.coroutines.withContext
 private const val AVATAR_SIDE = 256
 private const val AVATAR_BYTES = 64 * 1024
 
+/** Other accounts choose these bytes, so the header is checked before the pixels are decoded. */
+internal fun decodeAvatar(bytes: ByteArray): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val valid = bytes.size <= AVATAR_BYTES && bounds.outMimeType == "image/jpeg" &&
+        bounds.outWidth in 1..AVATAR_SIDE && bounds.outHeight in 1..AVATAR_SIDE
+    return if (valid) BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else null
+}
+
 internal suspend fun readAvatarPreview(resolver: ContentResolver, uri: Uri): Bitmap =
     withContext(Dispatchers.IO) { readAvatar(resolver, uri) }
 

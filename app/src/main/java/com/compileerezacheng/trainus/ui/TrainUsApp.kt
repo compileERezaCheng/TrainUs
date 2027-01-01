@@ -4,16 +4,21 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,12 +54,16 @@ import com.compileerezacheng.trainus.domain.MuscleRank
 import com.compileerezacheng.trainus.domain.User
 import com.compileerezacheng.trainus.domain.calculateMuscleRanking
 import com.compileerezacheng.trainus.domain.isValidNick
+import com.compileerezacheng.trainus.data.LoginVerification
+import com.compileerezacheng.trainus.data.VerifiedLogin
 import com.compileerezacheng.trainus.ui.auth.AuthScreen
+import com.compileerezacheng.trainus.ui.auth.LoginCodeScreen
 import com.compileerezacheng.trainus.ui.body.BodyScreen
 import com.compileerezacheng.trainus.ui.body.readBodyFigure
 import com.compileerezacheng.trainus.ui.body.isBodyFigurePending
 import com.compileerezacheng.trainus.ui.body.markBodyFigurePublished
 import com.compileerezacheng.trainus.ui.body.BodyFigure
+import com.compileerezacheng.trainus.ui.body.BodyFigurePicker
 import com.compileerezacheng.trainus.domain.mergeRanks
 import com.compileerezacheng.trainus.ui.body.saveBodyFigure
 import com.compileerezacheng.trainus.ui.groups.GroupDetailScreen
@@ -70,6 +79,7 @@ import com.compileerezacheng.trainus.ui.workout.WorkoutPage
 import com.compileerezacheng.trainus.ui.workout.WorkoutScreen
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -91,6 +101,9 @@ internal fun TrainUsApp(
     var currentUser by remember { mutableStateOf(auth.currentUser) }
     var signupDraftUid by rememberSaveable { mutableStateOf<String?>(null) }
     var signupDraftNick by rememberSaveable { mutableStateOf<String?>(null) }
+    var googleMismatch by rememberSaveable { mutableStateOf(false) }
+    // A new sign-in needs the code. A session that was open before the update can go back to its local workouts.
+    var confirmingLogin by rememberSaveable { mutableStateOf(false) }
     val account = currentUser
     LaunchedEffect(account?.uid) { NotificationCenter.activateAccount(context, account?.uid) }
     LaunchedEffect(notificationRoute, account?.uid) {
@@ -99,7 +112,10 @@ internal fun TrainUsApp(
         }
     }
     if (account == null) {
-        AuthScreen { user, nick ->
+        AuthScreen(googleMismatch) { user, nick ->
+            VerifiedLogin.signedOut(context)
+            googleMismatch = false
+            confirmingLogin = true
             signupDraftUid = user.uid.takeIf { nick != null }
             signupDraftNick = nick
             currentUser = user
@@ -116,6 +132,60 @@ internal fun TrainUsApp(
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
     }
+        val verification = remember { LoginVerification() }
+        var verified by remember(account.uid) { mutableStateOf(VerifiedLogin.isFor(context, account.uid)) }
+        fun updateVerified(value: Boolean) {
+            VerifiedLogin.save(context, account.uid.takeIf { value })
+            verified = value
+        }
+        val mayWait = remember(account.uid) { VerifiedLogin.mayWait(context, account.uid) }
+        val needsCode = !verified && (confirmingLogin || !mayWait)
+        val loginState = rememberSaveableStateHolder()
+        LaunchedEffect(account.uid, needsCode) {
+            if (needsCode) return@LaunchedEffect
+            try {
+                val current = verification.isVerified(account) || verification.confirmGoogle(account)
+                if (current != verified) updateVerified(current)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("TrainUsApp", "Could not check the session: ${failure.javaClass.simpleName}")
+            }
+        }
+        if (needsCode) {
+            // Keeps the requested code, and an unsaved set, when the user moves between the two screens.
+            loginState.SaveableStateProvider(account.uid) {
+                LoginCodeScreen(
+                    account, verification,
+                    onVerified = {
+                        updateVerified(true)
+                        confirmingLogin = false
+                    },
+                    onGoogleMismatch = {
+                        googleMismatch = true
+                        SocialPush.signOut(context)
+                    },
+                    onSkip = if (mayWait) ({ confirmingLogin = false }) else null,
+                    onSignOut = { SocialPush.signOut(context) },
+                )
+            }
+            return
+        }
+        if (!verified) {
+            loginState.SaveableStateProvider("${account.uid}-workouts") {
+                LocalWorkoutsShell(
+                    account, repository, notificationRoute, onNotificationRouteHandled,
+                    onConfirm = { confirmingLogin = true },
+                    onSignOut = { SocialPush.signOut(context) },
+                )
+            }
+            return
+        }
+        // Google fills in the person's name, which is not a nickname they chose for TrainUs.
+        val googleName = remember(account.uid) {
+            account.providerData.firstOrNull { it.providerId == GoogleAuthProvider.PROVIDER_ID }?.displayName
+        }
+        var nickChosen by remember(account.uid) { mutableStateOf(account.displayName != googleName) }
         var authNick by remember(account.uid) { mutableStateOf(account.displayName?.takeIf(String::isNotBlank)) }
         var profileState by remember(account.uid) { mutableStateOf<ProfileLoadState>(ProfileLoadState.Loading) }
         var retryProfile by remember(account.uid) { mutableStateOf(0) }
@@ -134,7 +204,7 @@ internal fun TrainUsApp(
             is ProfileLoadState.Unavailable -> state.cachedProfile
             else -> null
         }
-        val validAuthNick = authNick?.takeIf(::isValidNick)
+        val validAuthNick = authNick?.takeIf { nickChosen && isValidNick(it) }
         val fallbackNick = if (state is ProfileLoadState.Unavailable) authNick else validAuthNick
         val profile = storedProfile ?: fallbackNick?.let { AccountProfile(account.uid, it, photoPath = null) }
         LaunchedEffect(account.uid, state == ProfileLoadState.Missing, authNick) {
@@ -165,9 +235,10 @@ internal fun TrainUsApp(
             }
             state == ProfileLoadState.Missing -> ProfileSetupScreen(
                 account = account,
-                initialNick = (signupDraftNick?.takeIf { signupDraftUid == account.uid } ?: authNick).orEmpty(),
+                initialNick = (signupDraftNick?.takeIf { signupDraftUid == account.uid } ?: authNick?.takeIf { nickChosen }).orEmpty(),
                 onSaved = { nick ->
                     authNick = nick
+                    nickChosen = true
                     signupDraftUid = null
                     signupDraftNick = null
                 },
@@ -197,6 +268,8 @@ private fun ProfileSetupScreen(account: FirebaseUser, initialNick: String, onSav
     var nick by rememberSaveable(account.uid) { mutableStateOf(initialNick) }
     var error by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf(false) }
+    val asksForFigure = remember(account.uid) { context.readBodyFigure(account.uid) == null }
+    var figure by rememberSaveable(account.uid) { mutableStateOf<BodyFigure?>(null) }
     val saveError = stringResource(R.string.profile_save_failed)
     val invalidNick = nick.isNotEmpty() && !isValidNick(nick)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -206,19 +279,24 @@ private fun ProfileSetupScreen(account: FirebaseUser, initialNick: String, onSav
             value = nick,
             onValueChange = { nick = it; error = null },
             label = { Text(stringResource(R.string.nick)) },
+            modifier = Modifier.testTag("setup-nick"),
             enabled = !pending,
             isError = invalidNick,
             supportingText = if (invalidNick) ({ Text(stringResource(R.string.nick_format)) }) else null,
             singleLine = true,
         )
+        if (asksForFigure) {
+            BodyFigurePicker(R.string.body_figure_question, figure, enabled = !pending) { figure = it }
+        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         androidx.compose.material3.Button(
-            enabled = !pending && isValidNick(nick),
+            enabled = !pending && isValidNick(nick) && (!asksForFigure || figure != null),
             onClick = {
                 pending = true
                 scope.launch {
                     try {
                         val name = nick
+                        figure?.let { context.saveBodyFigure(account.uid, it) }
                         account.saveDisplayName(name)
                         onSaved(name)
                     } catch (cancelled: CancellationException) {
@@ -243,6 +321,68 @@ private enum class AppDestination(val label: Int, val icon: Int) {
     HISTORY(R.string.tab_history, R.drawable.ic_history),
     BODY(R.string.tab_body, R.drawable.ic_body),
     FRIENDS(R.string.tab_friends, R.drawable.ic_friends),
+}
+
+/** What an unverified session can use: the workouts of its own account, which exist only on this device. */
+@Composable
+private fun LocalWorkoutsShell(
+    account: FirebaseUser,
+    repository: LocalWorkoutRepository,
+    notificationRoute: AppNotificationRoute?,
+    onNotificationRouteHandled: () -> Unit,
+    onConfirm: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    var destination by rememberSaveable(account.uid) { mutableStateOf(AppDestination.TRAINING) }
+    val stateHolder = rememberSaveableStateHolder()
+    val user = remember(account.uid) { User(account.uid, account.displayName?.ifBlank { null } ?: account.uid) }
+    val context = LocalContext.current
+    LaunchedEffect(notificationRoute) {
+        if (notificationRoute?.destination == NotificationCenter.TRAINING) {
+            destination = AppDestination.TRAINING
+            onNotificationRouteHandled()
+        }
+    }
+    Scaffold(
+        topBar = {
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(stringResource(R.string.login_pending), style = MaterialTheme.typography.bodyMedium)
+                    Row {
+                        TextButton(onClick = onConfirm, modifier = Modifier.testTag("login-pending-confirm")) {
+                            Text(stringResource(R.string.login_code_title))
+                        }
+                        TextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) }
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            NavigationBar {
+                listOf(AppDestination.TRAINING, AppDestination.HISTORY, AppDestination.BODY).forEach { tab ->
+                    NavigationBarItem(
+                        selected = destination == tab,
+                        onClick = { destination = tab },
+                        icon = { Icon(painterResource(tab.icon), contentDescription = null) },
+                        label = { Text(stringResource(tab.label)) },
+                        modifier = Modifier.testTag("nav-${tab.name}"),
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            stateHolder.SaveableStateProvider("${account.uid}-${destination.name}") {
+                when (destination) {
+                    AppDestination.HISTORY -> WorkoutScreen(repository, user, WorkoutPage.HISTORY, Modifier.fillMaxSize())
+                    AppDestination.BODY -> BodyScreen(
+                        user, repository, context.readBodyFigure(account.uid) ?: BodyFigure.MALE,
+                    )
+                    else -> WorkoutScreen(repository, user, WorkoutPage.TRAINING, Modifier.fillMaxSize())
+                }
+            }
+        }
+    }
 }
 
 private enum class OwnProfilePage { PROFILE, EDIT, SETTINGS }

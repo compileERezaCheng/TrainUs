@@ -16,6 +16,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.compileerezacheng.trainus.data.FirebaseSocialRepository
+import com.compileerezacheng.trainus.data.VerifiedLogin
 import com.compileerezacheng.trainus.data.awaitResult
 import com.compileerezacheng.trainus.data.saveDisplayName
 import com.google.firebase.FirebaseApp
@@ -67,6 +68,7 @@ class NotificationFlowTest {
             val aUid = withTestTimeout {
                 val account = checkNotNull(auth.createUserWithEmailAndPassword(aEmail, password).awaitResult().user)
                 account.saveDisplayName(name)
+                account.verifySession(auth)
                 socialA.createProfile(name)
                 account.uid
             }
@@ -78,6 +80,10 @@ class NotificationFlowTest {
                     socialA.observeFriendships(aUid).first { !it.loading && !it.unavailable }
                 }
             }
+            // The app only alerts for requests that arrive after it has shown the first list.
+            compose.waitForIdle()
+            SystemClock.sleep(1_000)
+            compose.waitForIdle()
 
             val options = FirebaseOptions.Builder()
                 .setApplicationId(BuildConfig.FIREBASE_APP_ID)
@@ -94,6 +100,7 @@ class NotificationFlowTest {
             val bUid = withTestTimeout {
                 val account = checkNotNull(secondAuth!!.createUserWithEmailAndPassword(bEmail, password).awaitResult().user)
                 account.saveDisplayName(secondName)
+                account.verifySession(secondAuth)
                 socialB.createProfile(secondName)
                 account.uid
             }
@@ -144,6 +151,9 @@ class NotificationFlowTest {
             compose.onNodeWithTag("auth-email").performTextReplacement(bEmail)
             compose.onNodeWithTag("auth-password").performTextReplacement(password)
             compose.onNodeWithTag("auth-submit").performClick()
+            waitForTag("login-code")
+            runBlocking { checkNotNull(auth.currentUser).verifySession() }
+            scenario.recreate()
             waitForText("Grupos")
             compose.onNodeWithTag("group-open-details").assertDoesNotExist()
             compose.waitUntil(5_000) { NotificationCenter.activeChatGroupId == null }
@@ -219,6 +229,9 @@ class NotificationFlowTest {
             assertEquals(0, groupNotificationCount())
             NotificationCenter.appInForeground = false
             NotificationCenter.showSocialPush(context, payload)
+            assertEquals(0, groupNotificationCount())
+            VerifiedLogin.save(context, uid)
+            NotificationCenter.showSocialPush(context, payload)
             val notice = waitForNotification(context.getString(R.string.notification_group_title))
             assertEquals(
                 context.getString(R.string.notification_private_text),
@@ -228,6 +241,7 @@ class NotificationFlowTest {
             assertEquals(1, groupNotificationCount())
         } finally {
             NotificationCenter.appInForeground = false
+            VerifiedLogin.save(context, null)
             auth.signOut()
             notifications.cancelAll()
         }

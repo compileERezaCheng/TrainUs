@@ -1,8 +1,13 @@
+import { minutes } from "./login.mjs";
+
 export const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const INVITE_LENGTH = 24;
 export const INVITE_PATTERN = /^[A-HJ-NP-Z2-9]{24}$/;
-const DAY = 86400000;
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
 const CHAT_PAGE = 50;
+const MESSAGE_INTERVAL = 2000;
+const AVATAR_SIDE = 256;
 
 export function chatCutoff(days, now = Date.now()) {
   const retention = Number.isInteger(days) && days >= 1 && days <= 365 ? days : 7;
@@ -31,6 +36,23 @@ function directoryData(nick, bodyPublic) {
   return { nick, searchNick: nick.toLowerCase(), bodyPublic };
 }
 
+// Both apps store JPEG avatars of up to 256 px. The size comes from the header, before the browser decodes anything.
+export function validAvatar(bytes) {
+  if (!(bytes?.length > 4 && bytes.length <= 65536) || bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
+  for (let at = 2; at + 9 <= bytes.length && bytes[at] === 0xff;) {
+    const marker = bytes[at + 1];
+    if (marker === 0xff) { at += 1; continue; }
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      const height = bytes[at + 5] * 256 + bytes[at + 6];
+      const width = bytes[at + 7] * 256 + bytes[at + 8];
+      return width > 0 && height > 0 && Math.max(width, height) <= AVATAR_SIDE;
+    }
+    if (marker === 0xda || marker === 0xd9) return false;
+    at += 2 + bytes[at + 2] * 256 + bytes[at + 3];
+  }
+  return false;
+}
+
 export async function encodeSocialAvatar(file, sdk) {
   if (!file?.size) return null;
   const url = URL.createObjectURL(file);
@@ -38,7 +60,7 @@ export async function encodeSocialAvatar(file, sdk) {
     const image = new Image();
     image.src = url;
     await image.decode();
-    const scale = Math.min(1, 256 / Math.max(image.naturalWidth, image.naturalHeight));
+    const scale = Math.min(1, AVATAR_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -81,6 +103,9 @@ export function socialStore(db, sdk, uid) {
   const requireAdmin = (data) => {
     if (!isGroupAdmin(data, uid)) throw new Error("Esta ação é reservada aos responsáveis do grupo.");
   };
+  const requireOwner = (data) => {
+    if (data?.ownerUid !== uid) throw new Error("Esta ação é reservada ao dono do grupo.");
+  };
   const requireProfile = (data) => {
     if (!data?.nick) throw new Error("Completa o teu perfil primeiro.");
   };
@@ -89,6 +114,8 @@ export function socialStore(db, sdk, uid) {
     ...(after ? [sdk.startAfter(after)] : []), sdk.limit(CHAT_PAGE));
   const chatRead = (snapshot) => ({ messages: records(snapshot).filter((message) => message.createdAt),
     cursor: snapshot.docs.at(-1), hasMore: snapshot.size === CHAT_PAGE });
+
+  let nextMessageAt = 0;
 
   return {
     watchMembership: (receive, failed) => watch(membership(), decode, receive, failed),
@@ -118,8 +145,8 @@ export function socialStore(db, sdk, uid) {
       if (!generation) return "";
       try {
         const snapshot = await online(ref);
-        const image = snapshot?.generation === generation && snapshot.image?.toBase64();
-        return image ? "data:image/jpeg;base64," + image : "";
+        return snapshot?.generation === generation && validAvatar(snapshot.image?.toUint8Array())
+          ? "data:image/jpeg;base64," + snapshot.image.toBase64() : "";
       } catch (error) {
         if (error.code === "permission-denied") return "";
         throw error;
@@ -142,10 +169,22 @@ export function socialStore(db, sdk, uid) {
       }
       return [...new Map(found.filter((item) => item.id !== uid).map((item) => [item.id, item])).values()].slice(0, 20);
     },
-    requestFriend(id) {
-      return sdk.setDoc(friendship(uid + ":" + id), {
-        fromUid: uid, toUid: id, uids: [uid, id], accepted: false, createdAt: sdk.serverTimestamp(),
-      });
+    async requestFriend(id) {
+      const pair = uid + ":" + id;
+      const limit = doc("friendRequestLimits", pair);
+      try {
+        await tx(async (t) => {
+          t.set(friendship(pair), {
+            fromUid: uid, toUid: id, uids: [uid, id], accepted: false, createdAt: sdk.serverTimestamp(),
+          });
+          t.set(limit, { sentAt: sdk.serverTimestamp() });
+        });
+      } catch (error) {
+        const sentAt = error.code === "permission-denied" && (await online(limit))?.sentAt;
+        const wait = sentAt ? sentAt.toMillis() + HOUR - Date.now() : 0;
+        if (wait > 0) throw new Error("Já enviaste um pedido a esta pessoa há pouco. Tenta novamente daqui a " + minutes(wait / 1000) + ".");
+        throw error;
+      }
     },
     acceptFriend: (id) => sdk.updateDoc(friendship(id), { accepted: true }),
     removeFriend: (id) => sdk.deleteDoc(friendship(id)),
@@ -239,8 +278,16 @@ export function socialStore(db, sdk, uid) {
       return tx(async (t) => {
         const ref = group(id);
         const current = (await t.get(ref)).data();
-        requireAdmin(current);
+        requireOwner(current);
         if (current.memberIds.includes(member) && !isGroupAdmin(current, member)) t.update(ref, { adminIds: sdk.arrayUnion(member) });
+      });
+    },
+    demote(id, member) {
+      return tx(async (t) => {
+        const ref = group(id);
+        const current = (await t.get(ref)).data();
+        requireOwner(current);
+        if (current.adminIds?.includes(member)) t.update(ref, { adminIds: sdk.arrayRemove(member) });
       });
     },
     removeMember(id, member) {
@@ -251,6 +298,7 @@ export function socialStore(db, sdk, uid) {
         if (member === current.ownerUid || member === uid || !current.memberIds.includes(member)) {
           throw new Error("O membro já não pode ser removido.");
         }
+        if (isGroupAdmin(current, member)) requireOwner(current);
         const updates = { memberIds: sdk.arrayRemove(member) };
         if (current.adminIds?.includes(member)) updates.adminIds = sdk.arrayRemove(member);
         t.update(ref, updates);
@@ -270,14 +318,26 @@ export function socialStore(db, sdk, uid) {
         t.set(membership(), membershipData(ids.filter((item) => item !== id), id));
       });
     },
-    sendMessage(id, messageId, text) {
-      return tx(async (t) => {
+    async sendMessage(id, messageId, text) {
+      const interval = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const send = () => tx(async (t) => {
         const ref = doc("groups", id, "messages", messageId);
         if ((await t.get(ref)).exists()) return;
         const author = (await t.get(profile())).data();
         requireProfile(author);
         t.set(ref, { authorUid: uid, authorNick: author.nick, text, createdAt: sdk.serverTimestamp() });
+        t.set(doc("messageLimits", uid), { groupId: id, messageId, sentAt: sdk.serverTimestamp() });
       });
+      await interval(Math.max(0, nextMessageAt - performance.now()));
+      try {
+        await send();
+      } catch (error) {
+        if (error.code !== "permission-denied") throw error;
+        // Another tab or device may have sent a message less than 2 seconds ago.
+        await interval(MESSAGE_INTERVAL);
+        await send();
+      }
+      nextMessageAt = performance.now() + MESSAGE_INTERVAL;
     },
   };
 }

@@ -7,6 +7,7 @@ const { connectFirestoreEmulator, deleteDoc, doc, getDoc, getFirestore, setDoc }
 const { initializeApp: initializeAdminApp, deleteApp: deleteAdminApp } = require("firebase-admin/app");
 const { getFirestore: getAdminFirestore } = require("firebase-admin/firestore");
 const { sendSocialPush } = require("../social-push");
+const { verifySession } = require("./mfa-session");
 
 const projectId = "demo-trainus";
 const deviceId = () => randomUUID().replaceAll("-", "");
@@ -29,6 +30,7 @@ async function account(t) {
   const db = getFirestore(app);
   connectFirestoreEmulator(db, "127.0.0.1", 8080);
   const { user } = await createUserWithEmailAndPassword(auth, randomUUID() + "@trainus.test", "local-test-123");
+  await verifySession(user);
   return { uid: user.uid, db };
 }
 

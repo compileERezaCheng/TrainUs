@@ -11,7 +11,7 @@ const projectDir = path.resolve(webDir, "..");
 const outputDir = path.join(webDir, "dist");
 assert.equal(outputDir, path.resolve(webDir, "dist"));
 
-const sourceFiles = ["index.html", "styles.css", "app.mjs", "account-store.mjs", "body-map.mjs", "social-store.mjs", "social-ui.mjs", "model.mjs", "manifest.webmanifest", "service-worker.js"];
+const sourceFiles = ["index.html", "styles.css", "app.mjs", "account-store.mjs", "body-map.mjs", "login.mjs", "social-store.mjs", "social-ui.mjs", "model.mjs", "manifest.webmanifest", "service-worker.js"];
 const androidAssets = path.join(projectDir, "app/src/main/res/drawable-nodpi");
 const androidVectors = path.join(projectDir, "app/src/main/res/drawable");
 const regionSource = path.join(projectDir, "app/src/main/java/com/compileerezacheng/trainus/ui/body/BodyMuscleRegions.kt");
@@ -83,6 +83,7 @@ const firebaseConfig = env.TRAINUS_FIREBASE_WEB_API_KEY ? {
 } : null;
 await writeFile(path.join(outputDir, "firebase-config.mjs"),
   "export const firebaseConfig = " + JSON.stringify(firebaseConfig) + ";\n" +
+  "export const mfaUrl = " + JSON.stringify(env.TRAINUS_MFA_URL || null) + ";\n" +
   "export const authEmulatorUrl = " + JSON.stringify(env.TRAINUS_AUTH_EMULATOR_URL || null) + ";\n");
 await writeFile(path.join(outputDir, "body-regions.json"), JSON.stringify(bodyRegions));
 
@@ -104,7 +105,7 @@ for (const name of iconNames) {
 await writeFile(path.join(outputDir, "icons.mjs"), "export const ICONS = " + JSON.stringify(icons) + ";\n");
 
 const precache = [
-  "index.html", "styles.css", "app.mjs", "account-store.mjs", "body-map.mjs", "social-store.mjs", "social-ui.mjs", "model.mjs", "icons.mjs", "firebase-config.mjs",
+  "index.html", "styles.css", "app.mjs", "account-store.mjs", "body-map.mjs", "login.mjs", "social-store.mjs", "social-ui.mjs", "model.mjs", "icons.mjs", "firebase-config.mjs",
   "body-regions.json", "manifest.webmanifest",
   ...appIcons.map((file) => "assets/" + file),
   ...artwork.map((name) => "assets/" + name),

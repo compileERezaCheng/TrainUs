@@ -67,12 +67,15 @@ h1,h2,h3,p{margin:0}h1{font-size:clamp(1.75rem,3vw,2.5rem);line-height:1.12;lett
 .rank-guide-button:hover{background:var(--high)}
 .exercise-dialog,.guide-dialog{width:min(100vw,52rem);max-width:calc(100vw - 2rem);max-height:min(88dvh,54rem);padding:0;overflow:hidden;color:var(--text);border:1px solid var(--outline);border-radius:1.1rem;background:var(--container)}
 .exercise-dialog::backdrop,.guide-dialog::backdrop{background:rgb(0 0 0/.74)}
-.auth-screen{height:100dvh;display:grid;place-items:center;padding:max(.6rem,env(safe-area-inset-top)) 1rem max(.6rem,env(safe-area-inset-bottom))}
+.auth-screen{height:100dvh;overflow-y:auto;display:grid;place-items:safe center;padding:max(.6rem,env(safe-area-inset-top)) 1rem max(.6rem,env(safe-area-inset-bottom))}
 .auth-card{width:min(100%,27rem);display:grid;gap:clamp(.4rem,1.2dvh,.8rem);padding:clamp(.85rem,3dvh,1.4rem);border:1px solid var(--outline);border-radius:1.1rem;background:var(--container)}
-.auth-icon{display:block;width:3rem;height:3rem}.auth-form,.auth-register-fields{display:grid;gap:clamp(.4rem,1.2dvh,.7rem)}.auth-register-fields{min-width:0;margin:0;padding:0;border:0}
+.auth-icon{display:block;width:3rem;height:3rem}.auth-form,.auth-fields{display:grid;gap:clamp(.4rem,1.2dvh,.7rem)}.auth-fields{min-width:0;margin:0;padding:0;border:0}
 .auth-form label{display:grid;gap:.22rem;font-size:.9rem;font-weight:660}
 .auth-form input,.auth-form select{width:100%;min-width:0;min-height:2.65rem;padding:.45rem .65rem;border:1px solid #4b4951;border-radius:.7rem;background:var(--bg)}
-.auth-actions{display:grid;grid-template-columns:1fr 1fr;gap:.45rem}.auth-actions button{padding-inline:.4rem}
+.auth-form .auth-remember{min-height:2.75rem;display:flex;align-items:center;gap:.55rem;font-weight:500}.auth-form .auth-remember input{width:1.15rem;min-height:1.15rem;margin:0;accent-color:var(--primary)}
+.auth-google{display:flex;align-items:center;justify-content:center;gap:.6rem}.auth-google svg{width:1.15rem;height:1.15rem;flex:none}
+.auth-link{min-height:2.75rem;justify-self:center;padding:.3rem .6rem;border:0;background:transparent;color:var(--primary);font-size:.9rem;font-weight:650}#auth-code{font-size:1.3rem;letter-spacing:.3em;font-variant-numeric:tabular-nums}
+.auth-actions{display:grid;grid-template-columns:1fr 1fr;gap:.45rem}.auth-actions button{padding-inline:.4rem}.auth-actions:has(>[hidden]){grid-template-columns:1fr}
 .auth-config-note,.auth-error{padding:.55rem .65rem;border-radius:.7rem;font-size:.86rem}.auth-config-note{color:var(--muted);background:var(--high)}.auth-error{color:#ffb4ab;background:#2b1718}
 .settings-layout{min-height:0;display:grid;align-items:start}.settings-panel{width:min(100%,46rem);display:grid;gap:.8rem;margin-inline:auto}
 .setting-row{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:.65rem;padding-bottom:.8rem;border-bottom:1px solid var(--outline)}
@@ -111,13 +114,13 @@ h1,h2,h3,p{margin:0}h1{font-size:clamp(1.75rem,3vw,2.5rem);line-height:1.12;lett
 @media(max-height:600px){
  .view{padding-block:.55rem}.page-heading p{font-size:.86rem}
  .history-back,.history-detail-date{margin-bottom:.4rem}
- .auth-card{gap:.45rem}.auth-icon{width:2.1rem;height:2.1rem}.auth-form,.auth-register-fields{gap:.35rem}.auth-form input,.auth-form select{min-height:2.35rem}.auth-actions button{min-height:2.45rem;padding-block:.4rem}
+ .auth-card{gap:.45rem}.auth-icon{width:2.1rem;height:2.1rem}.auth-form,.auth-fields{gap:.35rem}.auth-form input,.auth-form select{min-height:2.35rem}.auth-actions button{min-height:2.45rem;padding-block:.4rem}
  .body-detail .panel{gap:.35rem}.body-stat small{margin-bottom:0}.settings-panel{gap:.4rem}.setting-row{padding-bottom:.4rem}
 }
 @media(max-height:470px){
  .body-detail .eyebrow{display:none}.body-detail .panel{padding:.4rem}.body-stats{grid-template-columns:repeat(4,minmax(0,1fr))}.guide-dialog{padding:.75rem}.guide-ranks{grid-template-columns:1fr 1fr;gap:.35rem;margin-block:.6rem}.guide-rank{flex-direction:column;align-items:start;gap:.2rem;padding:.4rem}
  .setting-row .secondary,.setting-row .segmented button{min-height:2.3rem;padding-block:.3rem}
- .auth-icon{display:none}.auth-form{grid-template-columns:1fr 1fr}.auth-register-fields{grid-column:1/-1;grid-template-columns:1fr 1fr}.auth-actions,.auth-error{grid-column:1/-1}.auth-form input,.auth-form select{font-size:.88rem}
+ .auth-icon{display:none}.auth-form>*{grid-column:1/-1}.auth-fields{grid-template-columns:1fr 1fr}.auth-form input,.auth-form select{font-size:.88rem}
 }
 @media(max-height:470px) and (max-width:579px){
  .body-stat{padding:.2rem}.body-stat strong{font-size:.8rem}.body-stat small{font-size:.64rem;overflow-wrap:anywhere}

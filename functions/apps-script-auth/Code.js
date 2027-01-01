@@ -1,0 +1,427 @@
+const projectId = "train-us-beta";
+const documents = `projects/${projectId}/databases/(default)/documents`;
+const firestore = `https://firestore.googleapis.com/v1/${documents}`;
+const authAccounts = `https://identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts`;
+const usageName = `${documents}/mfaUsage/newAccounts`;
+const codeKeyName = "trainus.codeKey";
+const second = 1000;
+const codeLifetime = 10 * 60 * second;
+const resendCooldown = 60 * second;
+const sendWindow = 60 * 60 * second;
+const maxSends = 5;
+const maxAttempts = 3;
+// Google allows about 100 emails a day. Accounts created after the rollout cannot use the part reserved
+// for the ones that already existed.
+const reservedEmails = 50;
+const maxNewAccountEmails = 40;
+
+// Run once from the editor. It authorizes the scopes and creates the hashing secret.
+function installTrainUsMfa() {
+  const properties = PropertiesService.getScriptProperties();
+  if (!properties.getProperty(codeKeyName)) {
+    properties.setProperty(codeKeyName, [1, 2, 3].map(() => Utilities.getUuid()).join(""));
+  }
+  clearExpiredCodes(Date.now());
+  // Checks access to Firebase Authentication. No account has this ID.
+  lookupAccount("trainus-health-check");
+  signSession("trainus-health-check", newSessionId(), Date.now());
+  console.log(`TrainUs MFA ready. Emails left today: ${MailApp.getRemainingDailyQuota()}.`);
+}
+
+/**
+ * Run from the editor before publishing the full rules. Records the current email of every account, so
+ * someone with only the password cannot redirect the first code by changing it. The existing flag gives
+ * these accounts the reserved emails, so do not run it again after the rollout.
+ */
+function pinExistingAccounts() {
+  let pinned = 0;
+  let pageToken = "";
+  do {
+    const page = authRequest(`batchGet?maxResults=200&nextPageToken=${encodeURIComponent(pageToken)}`);
+    pinned += pinEmails((page.users ?? []).filter(({ email }) => email));
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  console.log(`TrainUs MFA pinned ${pinned} accounts.`);
+}
+
+function pinEmails(users) {
+  if (!users.length) return 0;
+  for (let attempt = 1; attempt <= 8; attempt++) {
+    const missing = request(`${firestore}:batchGet`, {
+      documents: users.map(({ localId }) => accountName({ uid: localId })),
+    }).flatMap(entry => entry.missing ? [entry.missing] : []);
+    const writes = users.filter(({ localId }) => missing.includes(accountName({ uid: localId })))
+      .map(({ localId, email }) => pinnedEmail({ uid: localId }, email, { existing: { booleanValue: true } }));
+    if (!writes.length || commit(writes)) return writes.length;
+  }
+  throw apiError("CONTENTION");
+}
+
+function doPost(event) {
+  let result;
+  try {
+    result = handleRequest(event?.postData?.contents);
+  } catch (error) {
+    console.error(`TrainUs MFA request failed (${error.status || error.name}).`);
+    result = failure("internal");
+  }
+  return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function handleRequest(contents) {
+  let body;
+  try {
+    body = JSON.parse(contents);
+  } catch {
+    return failure("invalid-request");
+  }
+  const { action, idToken, code } = body ?? {};
+  if (action !== "send" && action !== "verify") return failure("invalid-request");
+  if (action === "verify" && !(typeof code === "string" && /^[0-9]{6}$/.test(code))) return failure("invalid-request");
+  const now = Date.now();
+  const user = verifiedUser(idToken, now);
+  if (!user) return failure("invalid-token");
+  if (action === "verify") return verifyCode(user, code, now);
+  return user.provider === "google.com" ? verifyGoogle(user, now) : sendCode(user, now);
+}
+
+/**
+ * Firestore checks the signature, project and expiry of a Firebase ID token used as the bearer.
+ * The rules only allow this read when the path matches the token's uid, auth_time and provider, so a
+ * 200 or 404 proves the decoded claims. The local checks reject other tokens without a request.
+ */
+function verifiedUser(idToken, now) {
+  const claims = decodeClaims(idToken);
+  if (!claims || claims.aud !== projectId || claims.iss !== `https://securetoken.google.com/${projectId}` ||
+      !(claims.exp * second > now) || !["password", "google.com"].includes(claims.firebase?.sign_in_provider) ||
+      typeof claims.sub !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(claims.sub) ||
+      !Number.isSafeInteger(claims.auth_time) || typeof claims.email !== "string" || !claims.email) return null;
+
+  const user = {
+    uid: claims.sub, authTime: claims.auth_time, email: claims.email, provider: claims.firebase.sign_in_provider,
+    googleId: claims.firebase.identities?.["google.com"]?.[0],
+  };
+  const response = UrlFetchApp.fetch(documentUrl(`${accountName(user)}/sessions/${user.authTime}_${user.provider}`), {
+    headers: { Authorization: `Bearer ${idToken}` }, muteHttpExceptions: true,
+  });
+  const status = response.getResponseCode();
+  if (status === 200 || status === 404) return user;
+  if (status === 401 || status === 403) return null;
+  throw apiError(status);
+}
+
+function decodeClaims(idToken) {
+  if (typeof idToken !== "string" || idToken.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]*$/.test(idToken)) return null;
+  try {
+    const payload = idToken.split(".")[1];
+    const bytes = Utilities.base64DecodeWebSafe(payload.padEnd(Math.ceil(payload.length / 4) * 4, "="));
+    return JSON.parse(Utilities.newBlob(bytes).getDataAsString());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Anyone with the password can link their own Google account, so a Google sign-in only counts when its
+ * email is the one the account already belongs to. The token has no Google email, so it is looked up.
+ */
+function verifyGoogle(user, now) {
+  const profile = lookupAccount(user.uid);
+  const google = profile?.providerUserInfo?.find(({ providerId, rawId }) =>
+    providerId === "google.com" && rawId === user.googleId);
+  return updateState(user, ({ account }) => {
+    const expected = account ? account.email : profile?.emailVerified && profile.email;
+    if (!google?.email || !expected || !sameEmail(google.email, expected)) {
+      return { result: failure("google-mismatch") };
+    }
+    return verifiedSession(user, account, expected, now);
+  });
+}
+
+function lookupAccount(uid) {
+  return authRequest("lookup", { localId: [uid] }).users?.[0];
+}
+
+function authRequest(method, body) {
+  return request(`${authAccounts}:${method}`, body, { "x-goog-user-project": projectId });
+}
+
+function sendCode(user, now) {
+  const key = codeKey();
+  const code = newCode(key);
+  let email;
+  const result = updateState(user, ({ login, account, usage }) => {
+    const sends = (login?.sends ?? []).filter(sentAt => sentAt > now - sendWindow);
+    const nextSend = Math.max(0, ...sends) + resendCooldown;
+    if (nextSend > now) return { result: failure("too-soon", { retryAfter: secondsUntil(nextSend, now) }) };
+    if (sends.length >= maxSends) {
+      return { result: failure("quota", { retryAfter: secondsUntil(sends[0] + sendWindow, now) }) };
+    }
+    const day = new Date(now).toISOString().slice(0, 10);
+    const newAccountEmails = usage?.fields.day.stringValue === day ? Number(usage.fields.count.integerValue) : 0;
+    const emailsLeft = MailApp.getRemainingDailyQuota() - (account?.existing ? 0 : reservedEmails);
+    if (emailsLeft < 1 || (!account?.existing && newAccountEmails >= maxNewAccountEmails)) return { result: failure("quota") };
+
+    // Someone with the password could change the account's email, so the first verified address is kept.
+    email = account?.email ?? user.email;
+    return {
+      result: {
+        ok: true, verified: false, sentTo: maskEmail(email), attemptsLeft: maxAttempts,
+        expiresIn: codeLifetime / second, retryAfter: resendCooldown / second,
+      },
+      login: {
+        authTime: user.authTime, email, codeHash: hashCode(key, user, code), codeExpireAt: now + codeLifetime,
+        attempts: 0, sends: [...sends, now],
+      },
+      writes: account?.existing ? [] : [{
+        update: { name: usageName, fields: {
+          day: { stringValue: day }, count: { integerValue: String(newAccountEmails + 1) },
+        } },
+        currentDocument: usage ? { updateTime: usage.updateTime } : { exists: false },
+      }],
+    };
+  });
+  // The send is recorded before the email goes out, so parallel requests cannot exceed the limits.
+  if (result.ok) {
+    sendEmail(email, code);
+    try {
+      clearExpiredCodes(now);
+    } catch (error) {
+      console.error(`TrainUs MFA cleanup failed (${error.status || error.name}).`);
+    }
+  }
+  return result;
+}
+
+function verifyCode(user, code, now) {
+  const codeHash = hashCode(codeKey(), user, code);
+  let email;
+  const result = updateState(user, ({ login, account }) => {
+    if (user.provider !== "password" || !login || login.authTime !== user.authTime || login.codeExpireAt <= now ||
+        (account?.email && !sameEmail(login.email, account.email))) return { result: failure("expired") };
+    if (login.attempts >= maxAttempts) return { result: failure("locked", { attemptsLeft: 0 }) };
+    if (!login.codeHash) return { result: failure("expired") };
+
+    if (login.codeHash !== codeHash) {
+      const attempts = login.attempts + 1;
+      const locked = attempts >= maxAttempts;
+      return {
+        result: failure(locked ? "locked" : "wrong-code", { attemptsLeft: maxAttempts - attempts }),
+        login: { ...login, attempts, codeHash: locked ? "" : login.codeHash },
+      };
+    }
+    email = login.email;
+    return {
+      ...verifiedSession(user, account, login.email, now),
+      login: { ...login, codeHash: "" },
+    };
+  });
+  if (result.ok) confirmEmail(user.uid, email);
+  return result;
+}
+
+/**
+ * Firebase removes the password of an account with an unverified email when its owner signs in with Google.
+ * A failure does not undo the sign-in. Later codes try again.
+ */
+function confirmEmail(uid, email) {
+  if (!email) return;
+  try {
+    const profile = lookupAccount(uid);
+    if (profile?.email && !profile.emailVerified && sameEmail(profile.email, email)) {
+      authRequest("update", { localId: uid, emailVerified: true });
+    }
+  } catch (error) {
+    console.error(`TrainUs MFA could not confirm an email (${error.status || error.name}).`);
+  }
+}
+
+function sameEmail(first, second) {
+  return first.toLowerCase() === second.toLowerCase();
+}
+
+function newSessionId() {
+  return Utilities.getUuid().replace(/-/g, "");
+}
+
+function signSession(uid, trainusSession, now) {
+  const signer = `trainus-mfa@${projectId}.iam.gserviceaccount.com`;
+  const iat = Math.floor(now / second);
+  const payload = JSON.stringify({
+    iss: signer, sub: signer, aud: "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit",
+    iat, exp: iat + 120, uid, claims: { trainusSession },
+  });
+  const { signedJwt } = request(`https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${signer}:signJwt`,
+    { payload }, { "x-goog-user-project": projectId });
+  if (!signedJwt) throw apiError("SIGNING_FAILED");
+  return signedJwt;
+}
+
+function verifiedSession(user, account, email, now) {
+  const id = newSessionId();
+  // Only release the signed token after the session and code consumption commit together.
+  return {
+    result: { ok: true, verified: true, customToken: signSession(user.uid, id, now) },
+    writes: [{
+      update: { name: `${accountName(user)}/sessions/${id}`, fields: { verifiedAt: timestamp(now) } },
+      currentDocument: { exists: false },
+    }, ...(account ? [] : [pinnedEmail(user, email)])],
+  };
+}
+
+function pinnedEmail(user, email, flags = {}) {
+  return {
+    update: { name: accountName(user), fields: { email: { stringValue: email }, ...flags } }, currentDocument: { exists: false },
+  };
+}
+
+/**
+ * Every change is conditional on the state being the one that was read. Of several parallel requests
+ * only one commits, and the others read the new state again before they can answer.
+ */
+function updateState(user, change) {
+  const name = loginName(user);
+  for (let attempt = 1; attempt <= 8; attempt++) {
+    const found = new Map(request(`${firestore}:batchGet`, {
+      documents: [name, accountName(user), usageName],
+    }).flatMap(entry => entry.found ? [[entry.found.name, entry.found]] : []));
+    const current = found.get(name);
+    const pin = found.get(accountName(user))?.fields;
+    const { result, login, writes = [] } = change({
+      login: current && readLogin(current.fields),
+      account: pin ? { email: pin.email?.stringValue, existing: pin.existing?.booleanValue === true } : null,
+      usage: found.get(usageName),
+    });
+    if (login) {
+      writes.push({
+        update: { name, fields: loginFields(login) },
+        currentDocument: current ? { updateTime: current.updateTime } : { exists: false },
+      });
+    }
+    if (!writes.length || commit(writes)) return result;
+    Utilities.sleep(attempt * 50);
+  }
+  throw apiError("CONTENTION");
+}
+
+function commit(writes) {
+  try {
+    request(`${firestore}:commit`, { writes });
+    return true;
+  } catch (error) {
+    if (["ABORTED", "ALREADY_EXISTS", "FAILED_PRECONDITION", "NOT_FOUND"].includes(error.status)) return false;
+    throw error;
+  }
+}
+
+function readLogin(fields) {
+  return {
+    authTime: Number(fields.authTime.integerValue),
+    email: fields.email.stringValue,
+    codeHash: fields.codeHash.stringValue,
+    codeExpireAt: Date.parse(fields.codeExpireAt.timestampValue),
+    attempts: Number(fields.attempts.integerValue),
+    sends: (fields.sends.arrayValue.values ?? []).map(sentAt => Number(sentAt.integerValue)),
+  };
+}
+
+function loginFields({ authTime, email, codeHash, codeExpireAt, attempts, sends }) {
+  return {
+    authTime: { integerValue: String(authTime) },
+    email: { stringValue: email },
+    codeHash: { stringValue: codeHash },
+    codeExpireAt: timestamp(codeExpireAt),
+    attempts: { integerValue: String(attempts) },
+    sends: { arrayValue: { values: sends.map(sentAt => ({ integerValue: String(sentAt) })) } },
+    // After this the document no longer affects the hourly limit and can be deleted.
+    expireAt: timestamp(sends.at(-1) + sendWindow),
+  };
+}
+
+function clearExpiredCodes(now) {
+  const expired = request(`${firestore}:runQuery`, { structuredQuery: {
+    from: [{ collectionId: "loginCodes" }], limit: 20,
+    where: { fieldFilter: { field: { fieldPath: "expireAt" }, op: "LESS_THAN_OR_EQUAL", value: timestamp(now) } },
+  } }).flatMap(entry => entry.document ? [entry.document] : []);
+  if (expired.length) {
+    commit(expired.map(({ name, updateTime }) => ({ delete: name, currentDocument: { updateTime } })));
+  }
+}
+
+function sendEmail(to, code) {
+  MailApp.sendEmail({
+    to, name: "TrainUs", subject: "Código de acesso TrainUs",
+    body: `O teu código de acesso é ${code}. É válido durante 10 minutos.\n` +
+      "Se não foste tu, alguém sabe a tua palavra-passe. Não partilhes o código e muda-a.\n\n" +
+      `Your TrainUs sign-in code is ${code}. It is valid for 10 minutes.\n` +
+      "If this wasn't you, someone knows your password. Don't share the code, and change your password.\n",
+  });
+}
+
+function codeKey() {
+  const key = PropertiesService.getScriptProperties().getProperty(codeKeyName);
+  if (!key) throw apiError("MISSING_CODE_KEY");
+  return key;
+}
+
+// Utilities.getUuid gives random version 4 UUIDs. The secret key also keeps the result unpredictable.
+function newCode(key) {
+  const number = hmac(`code:${Utilities.getUuid()}:${Utilities.getUuid()}`, key)
+    .slice(0, 6).reduce((total, byte) => total * 256 + (byte & 255), 0);
+  return String(number % 1000000).padStart(6, "0");
+}
+
+function hashCode(key, user, code) {
+  return hmac(`hash:${user.uid}:${user.authTime}:${code}`, key)
+    .map(byte => (byte & 255).toString(16).padStart(2, "0")).join("");
+}
+
+function hmac(message, key) {
+  return Utilities.computeHmacSha256Signature(message, key, Utilities.Charset.UTF_8);
+}
+
+function maskEmail(email) {
+  return `${email[0]}***${email.slice(email.lastIndexOf("@"))}`;
+}
+
+function failure(error, details = {}) {
+  return { ok: false, error, ...details };
+}
+
+function secondsUntil(time, now) {
+  return Math.ceil((time - now) / second);
+}
+
+function loginName({ uid }) {
+  return `${documents}/loginCodes/${uid}`;
+}
+
+function accountName({ uid }) {
+  return `${documents}/mfaSessions/${uid}`;
+}
+
+function documentUrl(name) {
+  return `${firestore}${name.slice(documents.length)}`;
+}
+
+function timestamp(ms) {
+  return { timestampValue: new Date(ms).toISOString() };
+}
+
+function request(url, body, headers = {}) {
+  const response = UrlFetchApp.fetch(url, {
+    ...(body && { method: "post", contentType: "application/json", payload: JSON.stringify(body) }),
+    muteHttpExceptions: true,
+    headers: { ...headers, Authorization: `Bearer ${ScriptApp.getOAuthToken()}` },
+  });
+  const status = response.getResponseCode();
+  const result = JSON.parse(response.getContentText() || "{}");
+  if (status >= 200 && status < 300) return result;
+  throw apiError(result.error?.status ?? result[0]?.error?.status ?? status);
+}
+
+function apiError(status) {
+  const error = new Error(`TrainUs MFA request failed (${status}).`);
+  error.status = status;
+  return error;
+}

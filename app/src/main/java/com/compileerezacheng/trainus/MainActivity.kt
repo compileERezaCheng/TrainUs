@@ -13,10 +13,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.compileerezacheng.trainus.data.LocalWorkoutRepository
+import com.compileerezacheng.trainus.data.VerifiedLogin
 import androidx.core.view.WindowCompat
 import com.compileerezacheng.trainus.ui.TrainUsApp
 import com.compileerezacheng.trainus.ui.theme.TrainUsTheme
 import com.compileerezacheng.trainus.ui.withAppLanguage
+import com.google.firebase.auth.FirebaseAuth
 
 class MainActivity : ComponentActivity() {
     private var notificationRoute by mutableStateOf<AppNotificationRoute?>(null)
@@ -32,6 +34,7 @@ class MainActivity : ComponentActivity() {
         notificationRoute = NotificationCenter.route(intent)
         val settings = getSharedPreferences("appearance", Context.MODE_PRIVATE)
         val repository = LocalWorkoutRepository(applicationContext)
+        VerifiedLogin.keepOpenSession(this, FirebaseAuth.getInstance().currentUser?.uid)
         setContent {
             var blackTheme by remember { mutableStateOf(settings.getBoolean("blackTheme", false)) }
             val dark = blackTheme || isSystemInDarkTheme()

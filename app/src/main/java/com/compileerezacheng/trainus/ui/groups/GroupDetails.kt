@@ -69,6 +69,7 @@ private enum class GroupPage { CHAT, DETAILS, EDIT }
 
 private enum class MemberAction(val label: Int, val prompt: Int) {
     PROMOTE(R.string.group_make_admin, R.string.group_promote_confirmation),
+    DEMOTE(R.string.group_demote_admin, R.string.group_demote_confirmation),
     REMOVE(R.string.group_remove_member, R.string.group_remove_confirmation),
 }
 
@@ -330,9 +331,15 @@ private fun GroupInformation(
                         }
                     }
                 }
-                if (isAdmin && member.uid != uid && member.uid != group.ownerUid) {
+                if (group.canRemove(uid, member.uid)) {
                     MemberActions(
-                        member, canPromote = !group.isAdmin(member.uid), enabled = !memberPending && !leaving,
+                        member,
+                        actions = listOfNotNull(
+                            (if (group.isAdmin(member.uid)) MemberAction.DEMOTE else MemberAction.PROMOTE)
+                                .takeIf { uid == group.ownerUid },
+                            MemberAction.REMOVE,
+                        ),
+                        enabled = !memberPending && !leaving,
                         onSelect = { memberAction = member to it },
                     )
                 }
@@ -376,6 +383,7 @@ private fun GroupInformation(
                         try {
                             when (action) {
                                 MemberAction.PROMOTE -> social.promoteGroupMember(group.id, member.uid)
+                                MemberAction.DEMOTE -> social.demoteGroupAdmin(group.id, member.uid)
                                 MemberAction.REMOVE -> social.removeGroupMember(group.id, member.uid)
                             }
                         } catch (cancelled: CancellationException) {
@@ -399,7 +407,7 @@ private fun GroupInformation(
 @Composable
 private fun MemberActions(
     member: GroupMember,
-    canPromote: Boolean,
+    actions: List<MemberAction>,
     enabled: Boolean,
     onSelect: (MemberAction) -> Unit,
 ) {
@@ -409,7 +417,6 @@ private fun MemberActions(
             Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.group_manage_member, member.nick))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            val actions = if (canPromote) MemberAction.entries else listOf(MemberAction.REMOVE)
             for (action in actions) {
                 DropdownMenuItem(text = { Text(stringResource(action.label)) }, onClick = {
                     expanded = false

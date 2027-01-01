@@ -2,7 +2,7 @@
 
 Android and web builds read the Firebase configuration from the ignored root `.env` file. Copy `.env.example` to `.env` and fill it with the values from the Firebase console (**Project settings → Your apps**). Without it the Android build uses the local `demo-trainus` project and the web build has sign-in disabled. Debug builds can instead use the local `demo-trainus` project with `-PtrainusFirebaseEmulators=true`. From `functions/`, use Node 22 and run `npm install` followed by `npm test` to run the backend integration suite.
 
-The app uses Email/Password Authentication and Cloud Firestore. The Firestore rules enforce group membership, the three-group limit, group edits, invites, and message authorship. Profile and group avatars are compressed to at most 64 KiB and stored in separate Firestore documents.
+The app uses Firebase Authentication and Cloud Firestore. The Firestore rules enforce the emailed sign-in code, group membership, the three-group limit, group roles, invites, message authorship, and the write limits described below. Profile and group avatars are compressed to at most 64 KiB and stored in separate Firestore documents.
 
 ## Android emulator
 
@@ -60,6 +60,29 @@ To enable web sign-in:
 For local sign-in and sync testing, set in `.env`: `TRAINUS_FIREBASE_PROJECT_ID=demo-trainus`, a placeholder `TRAINUS_FIREBASE_WEB_API_KEY`, `TRAINUS_FIREBASE_AUTH_DOMAIN=localhost` and `TRAINUS_AUTH_EMULATOR_URL=http://127.0.0.1:9099`. The web app then uses Firestore Emulator on port 8080 at the same host. Start both emulators from `functions/` with `.\node_modules\.bin\firebase.cmd --config ..\firebase.json emulators:start --project demo-trainus --only auth,firestore`. The integration suite from `functions/` uses `npm.cmd test`.
 
 To try a hosted build on a phone, create a preview URL from the root with `.\functions\node_modules\.bin\firebase.cmd hosting:channel:deploy teste --project train-us-beta`. The preview uses the Firebase project selected in its web configuration.
+
+## Emailed sign-in code
+
+Every sign-in needs a verified session before it gets Firestore access. For a password sign-in, the user enters a six-digit code sent by email. For a Google sign-in there is no code, but the Google email must match the first email verified for the account, or the account's own email if none was verified yet. This stops someone who only knows the password from linking their own Google account. The Apps Script web app in `functions/apps-script-auth/` does both checks. Its [README](functions/apps-script-auth/README.md) has the deployment steps and the request format. Clients read its URL from `TRAINUS_MFA_URL` in `.env`.
+
+After a successful check the client exchanges a short-lived [Firebase custom token](https://firebase.google.com/docs/auth/admin/create-custom-tokens) using `signInWithCustomToken`. The rules require the custom provider and a matching `mfaSessions/{uid}/sessions/{trainusSession}` document. A token refresh preserves the session claim. Configure IAM signing as described in the service README before deploying.
+
+Publish the rules and both clients together, following the order in the README. Run `pinExistingAccounts` in the Apps Script editor just before that. The code protects the data in Firestore, not the Firebase Authentication account. Someone with the password can still change it or request an email change. The README lists the other limits.
+
+To test locally, start the emulators as shown above and run the service in another terminal, from `functions/`:
+
+```powershell
+npm.cmd run start:mfa
+```
+
+It runs the same `Code.js` against the emulators on `http://127.0.0.1:9199` and prints each code in the terminal instead of sending an email. The daily email limit for new accounts is off there. Set `TRAINUS_MFA_URL=http://127.0.0.1:9199` for the web app, or `http://10.0.2.2:9199` for the Android emulator.
+
+## Write limits and group roles
+
+- **Group messages:** one every 2 seconds per author, across all groups. The message must be committed together with `messageLimits/{uid}`, containing exactly `groupId`, `messageId` and `sentAt` (server timestamp).
+- **Friend requests:** one per hour from the same sender to the same person, even after cancelling. The request must be committed together with `friendRequestLimits/{fromUid}:{toUid}`, containing exactly `sentAt` (server timestamp). Only the sender can read it.
+- **Web workouts:** each write can add or change up to 10 sets, and every one of them is checked. Upload a longer workout with several commits, setting `incomplete: true` until the last one removes it. An edit that needs several commits uses `editing: true` the same way. Stored sets that do not change are not checked again.
+- **Group roles:** only the owner can promote members, demote admins or remove an admin. Admins can still edit the group, manage its invite code and remove other members.
 
 ## Chat retention
 

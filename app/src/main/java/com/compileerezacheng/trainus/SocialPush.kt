@@ -2,6 +2,10 @@ package com.compileerezacheng.trainus
 
 import android.content.Context
 import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.exceptions.ClearCredentialException
+import com.compileerezacheng.trainus.data.VerifiedLogin
 import com.compileerezacheng.trainus.data.awaitResult
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -29,7 +33,7 @@ internal object SocialPush {
         scope.launch {
             if (signingOut) return@launch
             val auth = FirebaseAuth.getInstance()
-            val uid = auth.currentUser?.uid ?: return@launch
+            val uid = auth.currentUser?.uid?.takeIf { VerifiedLogin.isFor(app, it) } ?: return@launch
             syncJob?.cancel()
             syncJob = launch register@ {
                 try {
@@ -72,7 +76,8 @@ internal object SocialPush {
 
     fun signOut(context: Context) {
         val auth = FirebaseAuth.getInstance()
-        if (!enabled) {
+        if (BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotEmpty()) forgetGoogleAccount(context)
+        if (!enabled || auth.currentUser?.let { VerifiedLogin.isFor(context, it.uid) } != true) {
             auth.signOut()
             return
         }
@@ -89,6 +94,16 @@ internal object SocialPush {
             } finally {
                 auth.signOut()
                 signingOut = false
+            }
+        }
+    }
+
+    private fun forgetGoogleAccount(context: Context) {
+        scope.launch {
+            try {
+                CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+            } catch (_: ClearCredentialException) {
+                // Devices without Google Play services have nothing to clear.
             }
         }
     }

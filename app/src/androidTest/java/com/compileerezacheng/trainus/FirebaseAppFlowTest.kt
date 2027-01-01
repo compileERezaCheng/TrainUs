@@ -82,6 +82,14 @@ class FirebaseAppFlowTest {
             compose.onNodeWithTag("auth-submit").assertIsNotEnabled()
             compose.onNodeWithTag("auth-nick").performScrollTo().performTextReplacement(nick)
             compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
+            waitForTag("login-code")
+            compose.onNodeWithTag("nav-GROUPS").assertDoesNotExist()
+            compose.onNodeWithTag("login-code-submit").assertIsNotEnabled()
+            compose.onNodeWithTag("login-code-resend").assertIsNotEnabled()
+            compose.onNodeWithTag("login-code").performTextInput("000000")
+            compose.onNodeWithTag("login-code-submit").performClick()
+            waitForText("Código errado. Tens mais 2 tentativas.")
+            restoreVerifiedSession(scenario)
             waitForText("Grupos")
             compose.onNodeWithTag("nav-NOTIFICATIONS").performClick()
             waitForText("Notificações")
@@ -102,6 +110,8 @@ class FirebaseAppFlowTest {
             compose.onNodeWithTag("auth-email").performTextReplacement(email)
             compose.onNodeWithTag("auth-password").performTextReplacement(password)
             compose.onNodeWithTag("auth-submit").performClick()
+            waitForText(context.getString(R.string.login_code_too_soon))
+            restoreVerifiedSession(scenario)
             waitForText("Grupos")
             scenario.onActivity { createdUid = auth.currentUser?.uid }
             val uid = checkNotNull(createdUid)
@@ -198,6 +208,7 @@ class FirebaseAppFlowTest {
                         .awaitResult().user,
                 )
                 account.saveDisplayName("PerfilSpark")
+                account.verifySession()
                 social.updateProfile("NomeAtualizado", avatar)
                 assertTrue(social.readProfilePhoto("avatars/${account.uid}").isNotEmpty())
                 account.uid
@@ -238,6 +249,11 @@ class FirebaseAppFlowTest {
             filename.delete()
             auth.signOut()
         }
+    }
+
+    private fun restoreVerifiedSession(scenario: ActivityScenario<MainActivity>) {
+        runBlocking { checkNotNull(auth.currentUser).verifySession() }
+        scenario.recreate()
     }
 
     private fun waitForText(text: String) {

@@ -3,12 +3,14 @@ import {
   needsPulley, parseRepetitions, parseWeight, setsWithOtherPulley, stackWeight, tryPersist, workoutStorageKey,
 } from "./model.mjs";
 import {
-  BODY_FIGURES, MAX_WORKOUT_SETS, accountStore, guestWorkoutsForAccount, mergeHistory, parseWorkspace, validNickname, workoutCanSync,
+  BODY_FIGURES, MAX_WORKOUT_SETS, accountStore, editSteps, guestWorkoutsForAccount, mergeHistory, parseWorkspace, validNickname, withPendingEdit, workoutCanSync,
+  workoutsForRanks,
 } from "./account-store.mjs";
 import { loadBodyRegions, muscleName, renderBodyFigure } from "./body-map.mjs";
 import { socialRoute, socialUi } from "./social-ui.mjs";
 import { ICONS } from "./icons.mjs";
-import { authEmulatorUrl, firebaseConfig } from "./firebase-config.mjs";
+import { countdown, exchangeSession, mfaMessage, mfaRequest, MIN_PASSWORD, sessionOf, signInFailed, signInSucceeded, signInWait } from "./login.mjs";
+import { authEmulatorUrl, firebaseConfig, mfaUrl } from "./firebase-config.mjs";
 
 const view = document.getElementById("view");
 const status = document.getElementById("status");
@@ -22,12 +24,30 @@ const authPassword = document.getElementById("auth-password");
 const authNickname = document.getElementById("auth-nick");
 const authBodyFigure = document.getElementById("auth-body-figure");
 const authRegisterFields = document.getElementById("auth-register-fields");
-const authMode = document.getElementById("auth-mode");
+const authCredentials = document.getElementById("auth-credentials");
+const authPasswordField = document.getElementById("auth-password-field");
+const authCodeFields = document.getElementById("auth-code-fields");
+const authCode = document.getElementById("auth-code");
+const authRememberField = document.getElementById("auth-remember-field");
+const authRemember = document.getElementById("auth-remember");
+const authGoogle = document.getElementById("auth-google");
+const authForgot = document.getElementById("auth-forgot");
+const authSignOut = document.getElementById("auth-sign-out");
+const authOther = document.getElementById("auth-mode");
 const authRetry = document.getElementById("auth-retry");
 const authSubmit = document.getElementById("auth-submit");
 const authError = document.getElementById("auth-error");
 const authConfigNote = document.getElementById("auth-config-note");
 const firebaseConfigured = Boolean(firebaseConfig?.apiKey && firebaseConfig?.authDomain && firebaseConfig?.projectId && firebaseConfig?.appId);
+// The last session confirmed in this browser. It lets the app open offline.
+const VERIFIED_KEY = "trainus.session.v1";
+// The last code request, so reloading the page to read the email does not send another code.
+const CODE_KEY = "trainus.code.v1";
+const AUTH_TITLES = {
+  "sign-in": "Iniciar sessão", register: "Criar conta", reset: "Recuperar palavra-passe",
+  check: "Iniciar sessão", code: "Código de acesso", profile: "Completar perfil",
+};
+const CREDENTIAL_ERRORS = ["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/user-disabled"];
 const emptyState = () => ({
   version: 1, active: null, history: [], bodySide: "FRONT",
   bodyFigure: "MALE", bodyFigurePending: false, selectedMuscle: "CHEST", selectedWorkoutId: null,
@@ -49,7 +69,18 @@ let savedAccountWorkspace = false;
 let authReady = !firebaseConfigured;
 let authUnavailable = false;
 let authBusyAction = null;
-let registering = false;
+let authMode = "sign-in";
+let authNote = "";
+let authCheckFailed = false;
+let authTimer;
+// Signed in, but the session is not confirmed or the profile is missing. currentUser is only set after that.
+let pendingUser = null;
+let pendingSignup = null;
+let codeStep = null;
+let sessionCheck = 0;
+let observedSession = null;
+let signOutReason = "";
+let signOutConfirmed = false;
 let bodyRegions = null;
 let bodyRegionsIssue = false;
 let noticeTimer;
@@ -62,6 +93,32 @@ try {
 } catch {
   storage = null;
   storageIssue = true;
+}
+
+function readItem(key) {
+  try { return storage?.getItem(key) ?? null; } catch { return null; }
+}
+
+function writeItem(key, value) {
+  try {
+    if (value === null) storage?.removeItem(key);
+    else storage?.setItem(key, value);
+  } catch {
+    // Without storage the session is checked again on the next start.
+  }
+}
+
+// An edit that takes several writes waits here until the account has all of it. It has its own key so that
+// another tab saving its workspace cannot remove it.
+const editKey = (uid) => workoutStorageKey(uid) + ".edit";
+
+function pendingEdit(uid = currentUid) {
+  try {
+    const { workout, sets } = JSON.parse(readItem(editKey(uid)));
+    return workoutCanSync(workout) && workoutCanSync({ ...workout, sets }) ? { workout, sets } : null;
+  } catch {
+    return null;
+  }
 }
 
 function loadWorkspace(uid) {
@@ -242,27 +299,66 @@ function updateNavigation() {
 function updateAuthControls() {
   const busy = authBusyAction !== null;
   const available = firebaseConfigured && authReady && !authUnavailable;
-  authView.hidden = Boolean(currentUser);
-  shell.hidden = !currentUser;
+  const show = (element, visible) => { element.hidden = !visible; };
+  const showFields = (fields, visible) => {
+    show(fields, visible);
+    fields.disabled = !visible || busy;
+  };
+  const signingIn = authMode === "sign-in";
+  const registering = authMode === "register";
+  const entering = signingIn || registering;
+  const wait = currentUser ? 0 : authMode === "code" ? codeStep.resendAt - Date.now()
+    : signingIn ? signInWait(storage, authEmail.value) : 0;
+  clearTimeout(authTimer);
+  if (wait > 0) authTimer = setTimeout(updateAuthControls, wait % 1000 || 1000);
+  show(authView, !currentUser);
+  show(shell, currentUser);
   shell.inert = !currentUser;
-  authTitle.textContent = registering ? "Criar conta" : "Iniciar sessão";
-  authConfigNote.hidden = available;
-  authConfigNote.textContent = !firebaseConfigured ? "O início de sessão ainda não está configurado."
+  authTitle.textContent = AUTH_TITLES[authMode];
+  const note = !firebaseConfigured ? "O início de sessão ainda não está configurado."
     : authUnavailable ? "Não foi possível ligar ao TrainUs. Verifica a ligação e tenta novamente."
-    : "A carregar sessão…";
-  authRetry.hidden = !authUnavailable;
-  authForm.hidden = !available;
-  authRegisterFields.hidden = !registering;
-  authRegisterFields.disabled = !registering || busy;
+    : !authReady ? "A carregar sessão…" : authNote;
+  show(authConfigNote, note);
+  if (authConfigNote.textContent !== note) authConfigNote.textContent = note;
+  show(authRetry, authUnavailable || authCheckFailed);
+  show(authForm, available && authMode !== "check");
+  showFields(authCredentials, entering || authMode === "reset");
+  show(authPasswordField, entering);
+  authPassword.disabled = !entering;
   authPassword.autocomplete = registering ? "new-password" : "current-password";
-  authEmail.disabled = busy;
-  authPassword.disabled = busy;
-  authMode.disabled = busy;
-  authMode.textContent = registering ? "Já tenho conta" : "Criar conta";
-  authSubmit.disabled = busy;
-  authSubmit.textContent = busy ? (registering ? "A criar conta…" : "A iniciar sessão…")
-    : (registering ? "Criar conta" : "Iniciar sessão");
+  authPassword.minLength = registering ? MIN_PASSWORD : 0;
+  authPassword.placeholder = registering ? "Pelo menos " + MIN_PASSWORD + " caracteres" : "";
+  showFields(authRegisterFields, registering || authMode === "profile");
+  showFields(authCodeFields, authMode === "code");
+  show(authRememberField, entering);
+  authRemember.disabled = busy;
+  show(authGoogle, entering);
+  authGoogle.disabled = busy;
+  authGoogle.querySelector("span").textContent = authBusyAction === "google" ? "A abrir o Google…" : "Continuar com o Google";
+  show(authForgot, signingIn);
+  authForgot.disabled = busy;
+  show(authSignOut, pendingUser);
+  authSignOut.disabled = busy;
+  show(authOther, authMode !== "profile");
+  authOther.disabled = busy || (authMode === "code" && wait > 0);
+  authOther.textContent = signingIn ? "Criar conta" : registering ? "Já tenho conta" : authMode === "reset" ? "Voltar"
+    : authBusyAction === "send" ? "A enviar…" : wait > 0 ? "Novo código em " + countdown(wait) : "Pedir novo código";
+  authSubmit.disabled = busy || (signingIn && wait > 0) || (authMode === "code" && !codeStep.usable);
+  authSubmit.textContent = authBusyAction === "sign-in" ? "A iniciar sessão…" : authBusyAction === "register" ? "A criar conta…"
+    : authBusyAction === "reset" ? "A enviar…" : authBusyAction === "code" ? "A confirmar…"
+    : signingIn ? (wait > 0 ? "Espera " + countdown(wait) : "Iniciar sessão") : registering ? "Criar conta"
+    : authMode === "reset" ? "Enviar e-mail" : authMode === "code" ? "Confirmar" : "Concluir";
   updateSyncLabel();
+}
+
+function setAuthMode(mode, note = "") {
+  authMode = mode;
+  authNote = note;
+  authCheckFailed = false;
+  authPassword.value = "";
+  authCode.value = "";
+  showAuthError("");
+  render();
 }
 
 function updateSyncLabel() {
@@ -332,7 +428,7 @@ function connectSync() {
     if (history) {
       sync.workoutIds = new Set(history.map((workout) => workout.id));
       sync.invalidWorkoutIds = new Set(invalidIds);
-      const merged = mergeHistory(state.history, history);
+      const merged = mergeHistory(state.history, withPendingEdit(history, pendingEdit()));
       if (JSON.stringify(merged) !== JSON.stringify(state.history)) {
         receiveCloudState({ ...state, history: merged }, ["treino", "historico", "corpo", "definicoes"]);
       }
@@ -353,8 +449,9 @@ function connectSync() {
 }
 
 async function publishRanks(sync) {
-  if (!sync.historyReady || !sync.figureReady || !state.history.length) return;
-  const ranks = Object.fromEntries(Object.entries(calculateRankings(state.history))
+  const history = workoutsForRanks(state.history, pendingEdit());
+  if (!sync.historyReady || !sync.figureReady || !history.length) return;
+  const ranks = Object.fromEntries(Object.entries(calculateRankings(history))
     .filter(([, total]) => total.rank.id !== "NONE").map(([muscle, total]) => [muscle, total.rank.id]));
   const published = JSON.stringify([state.bodyFigure, ranks]);
   if (sync.published === published) return;
@@ -383,7 +480,8 @@ async function uploadPending() {
   const saveFigure = sync.figureReady && !state.pendingProfileNick &&
     (state.bodyFigurePending || (sync.initializeFigure && !sync.receivedFigure));
   const initializeFigure = !state.bodyFigurePending;
-  if (!history.length && !saveFigure && !nickname) {
+  const edit = sync.historyReady ? pendingEdit() : null;
+  if (!history.length && !saveFigure && !nickname && !edit) {
     void publishRanks(sync);
     updateSyncLabel();
     return;
@@ -391,20 +489,31 @@ async function uploadPending() {
 
   sync.saving = true;
   updateSyncLabel();
-  const [workoutsResult, figureResult, profileResult] = await Promise.allSettled([
+  const [workoutsResult, figureResult, profileResult, editResult] = await Promise.allSettled([
     history.length ? sync.store.saveMissingWorkouts(history) : null,
     saveFigure ? sync.store.saveBodyFigure(figure, initializeFigure) : null,
     nickname ? Promise.all([
       sync.store.ensureProfile(nickname),
       authSdk.updateProfile(currentUser, { displayName: nickname }),
     ]) : null,
+    edit ? sync.store.updateWorkoutSets(edit.workout, edit.sets) : null,
   ]);
   if (sync !== cloudSync) return;
+  if (edit && editResult.status === "fulfilled") {
+    writeItem(editKey(sync.uid), null);
+    if (!editResult.value) {
+      showNotice("Um treino que editaste mudou noutro dispositivo. Ficou a versão desse dispositivo.");
+      connectSync();
+      return;
+    }
+  }
 
   let nextState = state;
   if (workoutsResult.value) {
-    for (const workout of workoutsResult.value) sync.workoutIds.add(workout.id);
-    const merged = mergeHistory(nextState.history, workoutsResult.value);
+    const saved = workoutsResult.value.filter(Boolean);
+    for (const workout of saved) sync.workoutIds.add(workout.id);
+    for (const { id } of history) if (!sync.workoutIds.has(id)) sync.invalidWorkoutIds.add(id);
+    const merged = mergeHistory(nextState.history, saved);
     if (JSON.stringify(merged) !== JSON.stringify(nextState.history)) nextState = { ...nextState, history: merged };
   }
   if (saveFigure && figureResult.status === "fulfilled") {
@@ -415,7 +524,7 @@ async function uploadPending() {
     nextState = { ...nextState, pendingProfileNick: null };
   }
   sync.saving = false;
-  sync.writeError = [workoutsResult, figureResult, profileResult].some((result) => result.status === "rejected");
+  sync.writeError = [workoutsResult, figureResult, profileResult, editResult].some((result) => result.status === "rejected");
   if (nextState !== state) receiveCloudState(nextState, ["treino", "historico", "corpo", "definicoes"]);
   if (sync.writeError) updateSyncLabel();
   else void uploadPending();
@@ -426,57 +535,312 @@ function showAuthError(message) {
   authError.hidden = !message;
 }
 
-function authFailureMessage(error) {
-  if (error?.code === "auth/invalid-email") return "Introduz um endereço de e-mail válido.";
-  if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/user-disabled"].includes(error?.code)) {
-    return "Verifica o e-mail e a palavra-passe e tenta novamente.";
+function authFailureMessage(error, action) {
+  switch (error?.code) {
+    case "auth/invalid-email": return "Introduz um endereço de e-mail válido.";
+    case "auth/network-request-failed": return "Não foi possível ligar. Verifica a tua ligação e tenta novamente.";
+    case "auth/too-many-requests": return "Demasiadas tentativas. Espera alguns minutos e tenta novamente.";
+    case "auth/weak-password":
+    case "auth/password-does-not-meet-requirements": return "Escolhe uma palavra-passe com pelo menos " + MIN_PASSWORD + " caracteres.";
+    case "auth/popup-blocked": return "O navegador bloqueou a janela do Google. Permite janelas pop-up neste site e tenta novamente.";
+    case "auth/popup-closed-by-user":
+    case "auth/cancelled-popup-request":
+    case "auth/user-cancelled": return "A janela do Google foi fechada antes de terminares.";
+    case "auth/account-exists-with-different-credential": return "Esta conta usa palavra-passe. Entra com o e-mail e a palavra-passe.";
   }
-  if (error?.code === "auth/network-request-failed") return "Não foi possível ligar. Verifica a tua ligação e tenta novamente.";
-  if (error?.code === "auth/too-many-requests") return "Demasiadas tentativas. Espera alguns minutos e tenta novamente.";
-  if (error?.code === "auth/email-already-in-use") return "Já existe uma conta com este e-mail. Inicia sessão.";
-  if (error?.code === "auth/weak-password") return "Escolhe uma palavra-passe com pelo menos seis caracteres.";
+  // The same text for an email that already has an account and for any other failure.
+  if (action === "register") return "Não foi possível criar a conta. Se já tens uma, inicia sessão ou recupera a palavra-passe.";
+  if (CREDENTIAL_ERRORS.includes(error?.code)) return "Verifica o e-mail e a palavra-passe e tenta novamente.";
   return "Não foi possível autenticar a conta.";
 }
 
-function handleAuthStateChange(user, signup = null) {
-  if (user && authBusyAction === "sign-up" && !signup) return;
-  const previousUid = currentUid;
-  const nextUid = user?.uid || null;
+function resetWorkoutUi() {
+  historyEdit = null;
+  ui.pickerOpen = false;
+  ui.rankGuideOpen = false;
+  ui.draft = null;
+  ui.editSetId = null;
+  ui.pulleys = {};
+  ui.askPulley = false;
+  status.hidden = true;
+}
+
+// Includes the workout in progress, which is only stored in this browser.
+function unsyncedWorkouts(uid) {
+  return [...(state.active?.sets.length ? [state.active] : []),
+    ...state.history.filter((workout) => !cloudSync?.workoutIds.has(workout.id) || workout.id === pendingEdit(uid)?.workout.id)];
+}
+
+function loadAccountState(uid) {
+  loadWorkspace(uid);
+  if (!pendingSignup) return;
+  state = { ...state, bodyFigure: pendingSignup.figure, bodyFigurePending: true, pendingProfileNick: pendingSignup.nick };
+  if (!storageIssue && storage) tryPersist(storage, workoutStorageKey(uid), state);
+}
+
+function openAccount(user) {
+  writeItem(VERIFIED_KEY, sessionOf(user).key);
+  writeItem(CODE_KEY, null);
+  loadAccountState(user.uid);
+  pendingSignup = null;
+  pendingUser = null;
   currentUser = user;
-  if (previousUid !== nextUid) {
-    stopSync();
-    social?.dispose();
-    social = null;
-    currentUid = nextUid;
-    loadWorkspace(nextUid);
-    historyEdit = null;
-    if (signup) {
-      state = { ...state, bodyFigure: signup.figure, bodyFigurePending: true, pendingProfileNick: signup.nick };
-      if (!storageIssue && storage) tryPersist(storage, workoutStorageKey(nextUid), state);
-    }
-    ui.pickerOpen = false;
-    ui.rankGuideOpen = false;
-    ui.draft = null;
-    ui.editSetId = null;
-    ui.pulleys = {};
-    ui.askPulley = false;
-    status.hidden = true;
-    if (!nextUid) location.hash = "#grupos";
-    if (nextUid) connectSync();
+  currentUid = user.uid;
+  resetWorkoutUi();
+  connectSync();
+  render();
+  if (storageIssue) showNotice("Os dados locais não puderam ser lidos. O histórico da conta será carregado quando a ligação estiver disponível.");
+}
+
+function closeAccount(keepData = false) {
+  sessionCheck += 1;
+  const uid = currentUid ?? pendingUser?.uid;
+  if (uid && !currentUid) loadWorkspace(uid);
+  // A session can also end without the user asking. Workouts that only exist here are kept in that case.
+  if (uid && !keepData && (signOutConfirmed || !(storageIssue || unsyncedWorkouts(uid).length))) {
+    writeItem(workoutStorageKey(uid), null);
+    writeItem(editKey(uid), null);
   }
+  writeItem(VERIFIED_KEY, null);
+  writeItem(CODE_KEY, null);
+  signOutConfirmed = false;
+  stopSync();
+  social?.dispose();
+  social = null;
+  currentUser = null;
+  currentUid = null;
+  pendingUser = null;
+  loadWorkspace(null);
+  resetWorkoutUi();
+  location.hash = "#grupos";
+}
+
+function handleAuthStateChange(user) {
+  const previous = currentUser || pendingUser;
+  const session = user && sessionOf(user);
+  // Token refreshes keep the same session, while a custom sign-in changes it without changing UID.
+  if (user && previous && observedSession === session.key) return;
+  observedSession = session?.key;
   authReady = true;
   authUnavailable = false;
   authBusyAction = null;
+  if (previous) closeAccount(previous.uid === user?.uid);
   authForm.reset();
-  registering = false;
+  if (!user) {
+    pendingSignup = null;
+    setAuthMode("sign-in");
+    showAuthError(signOutReason);
+    signOutReason = "";
+    if (previous) authEmail.focus();
+    return;
+  }
+  pendingUser = user;
+  // Stored now, so the nick and figure survive a reload before the code is confirmed.
+  if (pendingSignup) loadAccountState(user.uid);
+  if (session.id && readItem(VERIFIED_KEY) === session.key) openAccount(user);
+  void checkSession(user);
+}
+
+async function checkSession(user) {
+  const check = ++sessionCheck;
+  const opened = currentUser === user;
+  if (!opened) setAuthMode("check", "A confirmar a sessão…");
+  try {
+    const { id, provider } = sessionOf(user);
+    if (provider === "password" || provider === "google.com") return await sendCode(user, check);
+    if (!id) return await endSession(mfaMessage({ error: "invalid-token" }));
+    const session = await firestoreSdk.getDocFromServer(
+      firestoreSdk.doc(firestore, "mfaSessions", user.uid, "sessions", id));
+    if (check !== sessionCheck) return;
+    if (!session.exists()) await endSession(mfaMessage({ error: "invalid-token" }));
+    else if (!opened) await completeSignIn(user, check);
+  } catch {
+    if (check !== sessionCheck || opened) return;
+    authNote = mfaMessage({});
+    authCheckFailed = true;
+    updateAuthControls();
+  }
+}
+
+async function completeSignIn(user, check) {
+  loadAccountState(user.uid);
+  const ready = state.pendingProfileNick ||
+    (await firestoreSdk.getDocFromServer(firestoreSdk.doc(firestore, "profiles", user.uid))).exists();
+  if (check !== sessionCheck) return;
+  if (ready) {
+    openAccount(user);
+    return;
+  }
+  setAuthMode("profile", "Escolhe o teu nick e a figura do corpo para começares.");
+  authNickname.focus();
+}
+
+async function requestMfa(user, action, code) {
+  const idToken = await user.getIdToken().catch(() => null);
+  return idToken ? mfaRequest(mfaUrl, { action, idToken, code }) : { ok: false, error: "internal" };
+}
+
+async function endSession(reason) {
+  signOutReason = reason;
+  await authSdk.signOut(auth);
+}
+
+async function acceptSession(user, result, check) {
+  authBusyAction = "check";
+  setAuthMode("check", "A confirmar a sessão…");
+  writeItem(CODE_KEY, null);
+  try {
+    // onIdTokenChanged checks the new session document before opening the account.
+    await exchangeSession(authSdk, auth, user, result.customToken);
+  } catch {
+    if (check !== sessionCheck) return;
+    authBusyAction = null;
+    await endSession(mfaMessage({ error: "invalid-token" }));
+  }
+}
+
+function savedCodeStep(key) {
+  try {
+    const saved = JSON.parse(readItem(CODE_KEY));
+    return saved?.key === key && saved.expiresAt > Date.now() ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+async function sendCode(user, check, resend = false) {
+  const { id, key, provider } = sessionOf(user);
+  // Another tab can replace the token without changing the Firebase user.
+  if (id) return checkSession(user);
+  const saved = resend ? null : savedCodeStep(key);
+  const result = saved ? { ok: true } : await requestMfa(user, "send");
+  if (check !== sessionCheck) return;
+  authBusyAction = null;
+  if (result.ok && result.verified === true) {
+    await acceptSession(user, result, check);
+    return;
+  }
+  if (["invalid-token", "google-mismatch"].includes(result.error)) {
+    await endSession(mfaMessage(result));
+    return;
+  }
+  if (provider === "google.com") throw new Error("The Google session was not confirmed.");
+  const after = (seconds = 0) => Date.now() + seconds * 1000;
+  if (saved) codeStep = saved;
+  else if (result.ok) {
+    codeStep = { key, sentTo: result.sentTo, expiresAt: after(result.expiresIn), resendAt: after(result.retryAfter), usable: true };
+    writeItem(CODE_KEY, JSON.stringify(codeStep));
+  } else codeStep = { usable: true, ...(resend && codeStep), resendAt: after(result.retryAfter) };
+  setAuthMode("code", codeStep.sentTo && codeStep.usable ? "Enviámos um código para " + codeStep.sentTo + ". É válido durante 10 minutos." : "");
+  if (!result.ok) showAuthError(mfaMessage(result));
+  authCode.focus();
+}
+
+async function submitCode() {
+  const check = sessionCheck;
+  const user = pendingUser;
+  if (sessionOf(user).id) return checkSession(user);
+  const code = authCode.value.replace(/\D/g, "");
+  if (code.length !== 6) {
+    showAuthError(mfaMessage({ error: "invalid-request" }));
+    authCode.focus();
+    return;
+  }
+  authBusyAction = "code";
   showAuthError("");
+  updateAuthControls();
+  const result = await requestMfa(user, "verify", code);
+  if (check !== sessionCheck) return;
+  authBusyAction = null;
+  if (result.ok && result.verified === true) {
+    await acceptSession(user, result, check);
+    return;
+  }
+  if (result.error === "invalid-token") {
+    await endSession(mfaMessage(result));
+    return;
+  }
+  if (["locked", "expired"].includes(result.error)) {
+    codeStep.usable = false;
+    authNote = "";
+    writeItem(CODE_KEY, null);
+  }
+  if (result.error !== "internal") authCode.value = "";
+  showAuthError(mfaMessage(result));
+  updateAuthControls();
+  (codeStep.usable ? authCode : authOther).focus();
+}
+
+async function signIn(action, operation) {
+  const email = authEmail.value;
+  authBusyAction = action;
+  authNote = "";
+  showAuthError("");
+  updateAuthControls();
+  try {
+    // By default the session ends with the browser, so a shared computer does not stay signed in.
+    // Both calls start at once: waiting for the first could make the browser block the Google window.
+    await Promise.all([
+      authSdk.setPersistence(auth, authRemember.checked ? authSdk.browserLocalPersistence : authSdk.browserSessionPersistence),
+      operation(),
+    ]);
+    if (action === "sign-in") signInSucceeded(storage, email);
+  } catch (error) {
+    pendingSignup = null;
+    authBusyAction = null;
+    authPassword.value = "";
+    if (action === "sign-in" && CREDENTIAL_ERRORS.includes(error?.code)) signInFailed(storage, email);
+    showAuthError(action === "sign-in" && signInWait(storage, email)
+      ? "Demasiadas tentativas falhadas. Espera antes de tentares novamente ou recupera a palavra-passe."
+      : authFailureMessage(error, action));
+    updateAuthControls();
+    (action === "google" ? authGoogle : authPassword).focus();
+  }
+}
+
+async function resetPassword(email) {
+  authBusyAction = "reset";
+  authNote = "";
+  showAuthError("");
+  updateAuthControls();
+  let failure = null;
+  try {
+    await authSdk.sendPasswordResetEmail(auth, email);
+  } catch (error) {
+    // Any other error could show that the email has an account, for example a limit on emails per account.
+    if (["auth/invalid-email", "auth/network-request-failed"].includes(error?.code)) failure = error;
+  }
+  authBusyAction = null;
+  if (failure) showAuthError(authFailureMessage(failure));
+  else authNote = "Se existir uma conta com este e-mail, vais receber uma mensagem para escolheres uma nova palavra-passe.";
+  updateAuthControls();
+}
+
+async function signOut() {
+  const uid = currentUid ?? pendingUser?.uid;
+  if (uid && !currentUid) loadWorkspace(uid);
+  const pending = uid ? unsyncedWorkouts(uid).length : 0;
+  const unreadable = uid && storage && storageIssue;
+  if ((pending || unreadable) && !window.confirm((!cloudSync?.historyReady || unreadable
+    ? "Neste momento não é possível confirmar que todos os treinos estão guardados na conta."
+    : pending === 1 ? "Tens 1 treino que ainda não está guardado na conta." : "Tens " + pending + " treinos que ainda não estão guardados na conta.") +
+    " Ao terminares sessão, os dados deste navegador são apagados e esses treinos perdem-se. Terminar sessão?")) return;
+  authBusyAction = "sign-out";
+  signOutConfirmed = true;
   render();
-  if (!nextUid && previousUid) authEmail.focus();
-  if (nextUid && storageIssue) showNotice("Os dados locais não puderam ser lidos. O histórico da conta será carregado quando a ligação estiver disponível.");
+  try {
+    await authSdk.signOut(auth);
+  } catch {
+    authBusyAction = null;
+    signOutConfirmed = false;
+    render();
+    if (currentUser) showNotice("Não foi possível terminar sessão.");
+    else showAuthError("Não foi possível terminar sessão.");
+  }
 }
 
 function authenticationUnavailable() {
-  handleAuthStateChange(null);
+  if (currentUser || pendingUser) closeAccount(true);
   authReady = true;
   authUnavailable = true;
   render();
@@ -498,15 +862,19 @@ async function initializeAuthentication() {
     authSdk = authModules;
     firestoreSdk = storeModules;
     if (!auth) {
-      auth = authSdk.getAuth(app);
+      // getAuth would move a stored session to IndexedDB, which signs out the other open tabs.
+      auth = authSdk.initializeAuth(app, {
+        persistence: [authSdk.browserLocalPersistence, authSdk.browserSessionPersistence],
+        popupRedirectResolver: authSdk.browserPopupRedirectResolver,
+      });
+      auth.languageCode = "pt-PT";
       if (authEmulatorUrl) authSdk.connectAuthEmulator(auth, authEmulatorUrl, { disableWarnings: true });
     }
     if (!firestore) {
       firestore = firestoreSdk.getFirestore(app);
       if (authEmulatorUrl) firestoreSdk.connectFirestoreEmulator(firestore, new URL(authEmulatorUrl).hostname, 8080);
     }
-    await authSdk.setPersistence(auth, authSdk.browserLocalPersistence);
-    unsubscribeAuth = authSdk.onAuthStateChanged(auth, handleAuthStateChange, authenticationUnavailable);
+    unsubscribeAuth = authSdk.onIdTokenChanged(auth, handleAuthStateChange, authenticationUnavailable);
   } catch {
     authenticationUnavailable();
   }
@@ -804,15 +1172,31 @@ async function submitHistoryEdit() {
     showNotice("Liga-te à internet e aguarda pela sincronização do treino antes de guardar.");
     return;
   }
+  if (pendingEdit()) {
+    showNotice("A edição anterior ainda está a ser enviada. Aguarda e tenta novamente.");
+    return;
+  }
+  const large = editSteps(edit.workout.sets, sets).length > 2;
+  if (large) {
+    // Nothing is sent unless this browser can finish the edit after an interruption.
+    writeItem(editKey(sync.uid), JSON.stringify({ workout: edit.workout, sets }));
+    if (!pendingEdit()) {
+      showNotice("Não foi possível guardar a edição neste navegador, por isso não foi enviada.");
+      return;
+    }
+    sync.saving = true;
+  }
   edit.saving = true;
   render();
   try {
     const saved = await sync.store.updateWorkoutSets(edit.workout, sets);
+    if (large) writeItem(editKey(sync.uid), null);
     if (currentUid !== sync.uid) return;
+    if (large && !saved) connectSync();
     if (historyEdit === edit) historyEdit = null;
     if (saved) {
       if (state.history.includes(edit.workout)) {
-        const workout = { ...edit.workout, sets };
+        const workout = { ...edit.workout, sets, editing: undefined };
         receiveCloudState({ ...state, history: mergeHistory(state.history, [workout]) }, ["treino", "corpo"]);
       }
       if (route() === "historico") {
@@ -825,10 +1209,22 @@ async function submitHistoryEdit() {
       showNotice("Este treino mudou noutro dispositivo. Abre a edição novamente para veres os dados atuais.");
     }
   } catch {
+    if (large && currentUid === sync.uid) {
+      if (historyEdit === edit) historyEdit = null;
+      sync.writeError = true;
+      receiveCloudState({ ...state, history: mergeHistory(state.history, [{ ...edit.workout, sets, editing: undefined }]) }, ["treino", "historico", "corpo"]);
+      showNotice("A edição ficou guardada neste navegador e será enviada quando houver ligação.");
+      return;
+    }
     if (historyEdit !== edit) return;
     edit.saving = false;
     render();
     showNotice("Não foi possível guardar a edição. Tenta novamente.");
+  } finally {
+    if (large) {
+      sync.saving = false;
+      if (sync === cloudSync) void uploadPending();
+    }
   }
 }
 
@@ -1234,72 +1630,67 @@ view.addEventListener("keydown", (event) => {
   }
 });
 
-document.body.addEventListener("click", async (event) => {
+document.body.addEventListener("click", (event) => {
   const action = event.target.closest("[data-auth-action]")?.dataset.authAction;
-  if (!action) return;
-  if (action === "toggle" && !authBusyAction) {
-    registering = !registering;
-    authPassword.value = "";
+  if (!action || authBusyAction) return;
+  if (action === "toggle" && authMode === "code") {
+    authBusyAction = "send";
     showAuthError("");
     updateAuthControls();
+    void sendCode(pendingUser, sessionCheck, true).catch(() => showAuthError(mfaMessage({})));
+  } else if (action === "toggle" || action === "forgot") {
+    setAuthMode(action === "forgot" ? "reset" : authMode === "sign-in" ? "register" : "sign-in");
     authEmail.focus();
-  } else if (action === "retry" && !authBusyAction) {
-    void initializeAuthentication();
-  } else if (action === "sign-out" && auth && authSdk && !authBusyAction) {
-    authBusyAction = "sign-out";
-    render();
-    try {
-      await authSdk.signOut(auth);
-    } catch {
-      authBusyAction = null;
-      render();
-      showNotice("Não foi possível terminar sessão.");
-    }
+  } else if (action === "google" && auth) {
+    const provider = new authSdk.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    void signIn("google", () => authSdk.signInWithPopup(auth, provider));
+  } else if (action === "retry") {
+    if (pendingUser) void checkSession(pendingUser);
+    else void initializeAuthentication();
+  } else if (action === "sign-out" && auth) {
+    void signOut();
   }
 });
 
 authForm.addEventListener("input", () => {
   showAuthError("");
+  if (authMode === "sign-in") updateAuthControls();
 });
 
-authForm.addEventListener("submit", async (event) => {
+authForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!firebaseConfigured || !auth || !authSdk || authBusyAction) return;
+  if (!auth || authBusyAction || authSubmit.disabled) return;
+  if (authMode === "code") {
+    void submitCode();
+    return;
+  }
   const email = authEmail.value.trim();
   const password = authPassword.value;
   const nick = authNickname.value;
   const figure = authBodyFigure.value;
-  if (!email || !authEmail.validity.valid) {
+  if (authMode !== "profile" && (!email || !authEmail.validity.valid)) {
     showAuthError("Introduz um endereço de e-mail válido.");
     authEmail.focus();
     return;
   }
-  if (password.length < 6) {
-    showAuthError("Introduz uma palavra-passe com pelo menos seis caracteres.");
+  if (authMode === "register" && password.length < MIN_PASSWORD) {
+    showAuthError("Escolhe uma palavra-passe com pelo menos " + MIN_PASSWORD + " caracteres.");
     authPassword.focus();
     return;
   }
-  if (registering && (!validNickname(nick) || !BODY_FIGURES.includes(figure))) {
-    showAuthError(!validNickname(nick) ? "Escolhe um nick de até 40 caracteres, sem espaços." : "Escolhe a figura do corpo.");
-    (validNickname(nick) ? authBodyFigure : authNickname).focus();
-    return;
+  if (["register", "profile"].includes(authMode)) {
+    if (!validNickname(nick) || !BODY_FIGURES.includes(figure)) {
+      showAuthError(!validNickname(nick) ? "Escolhe um nick de até 40 caracteres, sem espaços." : "Escolhe a figura do corpo.");
+      (validNickname(nick) ? authBodyFigure : authNickname).focus();
+      return;
+    }
+    pendingSignup = { nick, figure };
   }
-  const signup = registering;
-  authBusyAction = signup ? "sign-up" : "sign-in";
-  showAuthError("");
-  updateAuthControls();
-  try {
-    const credential = signup
-      ? await authSdk.createUserWithEmailAndPassword(auth, email, password)
-      : await authSdk.signInWithEmailAndPassword(auth, email, password);
-    handleAuthStateChange(credential.user, signup ? { nick, figure } : null);
-  } catch (error) {
-    authPassword.value = "";
-    showAuthError(authFailureMessage(error));
-    authBusyAction = null;
-    updateAuthControls();
-    authPassword.focus();
-  }
+  if (authMode === "profile") openAccount(pendingUser);
+  else if (authMode === "reset") void resetPassword(email);
+  else if (authMode === "register") void signIn("register", () => authSdk.createUserWithEmailAndPassword(auth, email, password));
+  else void signIn("sign-in", () => authSdk.signInWithEmailAndPassword(auth, email, password));
 });
 
 window.addEventListener("hashchange", render);

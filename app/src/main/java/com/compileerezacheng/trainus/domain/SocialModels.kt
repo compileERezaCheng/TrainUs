@@ -22,6 +22,10 @@ data class GroupSummary(
     val memberCount: Int = 0,
 ) {
     fun isAdmin(uid: String): Boolean = uid == ownerUid || uid in adminIds
+
+    /** Admins can remove other members, but only the owner can remove an admin. */
+    fun canRemove(uid: String, memberUid: String): Boolean =
+        memberUid != uid && memberUid != ownerUid && (uid == ownerUid || (isAdmin(uid) && !isAdmin(memberUid)))
 }
 
 data class GroupMember(val uid: String, val nick: String, val photoPath: String?, val photoGeneration: String? = null)
