@@ -350,12 +350,48 @@ function clearExpiredCodes(now) {
 
 function sendEmail(to, code) {
   MailApp.sendEmail({
-    to, name: "TrainUs", subject: "Código de acesso TrainUs",
-    body: `O teu código de acesso é ${code}. É válido durante 10 minutos.\n` +
-      "Se não foste tu, alguém sabe a tua palavra-passe. Não partilhes o código e muda-a.\n\n" +
-      `Your TrainUs sign-in code is ${code}. It is valid for 10 minutes.\n` +
-      "If this wasn't you, someone knows your password. Don't share the code, and change your password.\n",
+    to, name: "TrainUs", subject: "Your TrainUs sign-in code",
+    body: "Your sign-in code\n\nEnter this code to finish signing in to TrainUs.\n\n" +
+      `${code}\n\nIt expires in 10 minutes.\n\n` +
+      "Wasn't you? Someone may know your password. Don't share this code, and change your password.\n",
+    htmlBody: codeEmailHtml(code),
   });
+}
+
+// Email apps need tables and inline styles. Outlook ignores max-width, so it gets a table with a fixed width.
+function codeEmailHtml(code) {
+  const text = "font-family:Arial,sans-serif;font-size:15px;line-height:22px;color:#49454f;";
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="format-detection" content="telephone=no">
+<title>Your TrainUs sign-in code</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f2f8;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f2f8" style="background-color:#f4f2f8;">
+<tr><td align="center" style="padding:24px 16px;">
+<!--[if mso]><table role="presentation" width="480" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="max-width:480px;background-color:#ffffff;border-radius:16px;">
+<tr><td align="center" style="padding:28px 24px;${text}">
+<img src="https://train-us-beta.web.app/assets/icon-192.png" width="56" height="56" alt="TrainUs" style="display:block;border:0;border-radius:14px;font-family:Arial,sans-serif;font-size:13px;line-height:56px;font-weight:bold;color:#4f2fb5;">
+<h1 style="margin:12px 0 8px;font-family:Arial,sans-serif;font-size:22px;line-height:28px;font-weight:bold;color:#1d1b20;">Your sign-in code</h1>
+<p style="margin:0 0 16px;${text}">Enter this code to finish signing in to TrainUs.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td align="center" bgcolor="#f0ebfb" style="padding:20px 0 20px 8px;background-color:#f0ebfb;border-radius:12px;font-family:Consolas,Menlo,monospace;font-size:36px;line-height:40px;font-weight:bold;letter-spacing:8px;color:#4f2fb5;">${code}</td></tr>
+</table>
+<p style="margin:16px 0;${text}">It expires in 10 minutes.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td align="center" style="padding-top:16px;border-top:1px solid #e7e0ec;font-family:Arial,sans-serif;font-size:13px;line-height:19px;color:#49454f;"><strong>Wasn't you?</strong> Someone may know your password. Don't share this code, and change your password.</td></tr>
+</table>
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>`;
 }
 
 function codeKey() {

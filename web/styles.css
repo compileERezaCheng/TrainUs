@@ -90,7 +90,7 @@ h1,h2,h3,p{margin:0}h1{font-size:clamp(1.75rem,3vw,2.5rem);line-height:1.12;lett
 .chip{min-height:2.45rem;padding:.45rem .8rem;color:var(--muted);background:var(--high);border-color:var(--outline)}
 .chip[aria-pressed=true]{color:var(--primary);background:var(--primary-container);border-color:#59516b}
 .dialog-close{width:2.75rem;min-width:2.75rem}
-.guide-dialog{width:min(100vw,30rem);padding:1rem}.guide-ranks{display:grid;gap:.6rem;padding:0;margin:1rem 0;list-style:none}
+.guide-dialog{width:min(100vw,30rem);padding:1rem}.dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:.5rem;margin-top:1rem}#sign-out-message{margin-top:.6rem}.guide-ranks{display:grid;gap:.6rem;padding:0;margin:1rem 0;list-style:none}
 .guide-rank{display:flex;align-items:center;justify-content:space-between;gap:.8rem;padding:.6rem;border-radius:.7rem;background:var(--high)}
 .guide-rank-label{display:inline-flex;align-items:center;gap:.5rem}.guide-rank-range{color:var(--muted);font-size:.88rem}
 .notice{position:fixed;z-index:20;left:50%;bottom:1.2rem;width:min(calc(100vw - 2rem),32rem);transform:translateX(-50%);padding:.8rem 1rem;color:var(--text);border:1px solid #72585d;border-radius:.8rem;background:#281d22;box-shadow:0 12px 36px #0006}

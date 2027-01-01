@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +68,7 @@ import com.compileerezacheng.trainus.ui.body.BodyFigure
 import com.compileerezacheng.trainus.ui.body.BodyFigurePicker
 import com.compileerezacheng.trainus.domain.mergeRanks
 import com.compileerezacheng.trainus.ui.body.saveBodyFigure
+import com.compileerezacheng.trainus.ui.components.SignOutConfirmation
 import com.compileerezacheng.trainus.ui.groups.GroupDetailScreen
 import com.compileerezacheng.trainus.ui.groups.GroupInviteDialog
 import com.compileerezacheng.trainus.ui.groups.GroupsHomeScreen
@@ -166,7 +169,6 @@ internal fun TrainUsApp(
                         SocialPush.signOut(context)
                     },
                     onSkip = if (mayWait) ({ confirmingLogin = false }) else null,
-                    onSignOut = { SocialPush.signOut(context) },
                 )
             }
             return
@@ -176,7 +178,6 @@ internal fun TrainUsApp(
                 LocalWorkoutsShell(
                     account, repository, notificationRoute, onNotificationRouteHandled,
                     onConfirm = { confirmingLogin = true },
-                    onSignOut = { SocialPush.signOut(context) },
                 )
             }
             return
@@ -243,22 +244,20 @@ internal fun TrainUsApp(
                     signupDraftNick = null
                 },
             )
-            state is ProfileLoadState.Unavailable -> ProfileUnavailableScreen(
-                state.accessDenied, onRetry = { retryProfile++ }, onSignOut = { SocialPush.signOut(context) },
-            )
+            state is ProfileLoadState.Unavailable -> ProfileUnavailableScreen(state.accessDenied) { retryProfile++ }
         }
     }
 }
 
 @Composable
-private fun ProfileUnavailableScreen(accessDenied: Boolean, onRetry: () -> Unit, onSignOut: () -> Unit) {
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+private fun ProfileUnavailableScreen(accessDenied: Boolean, onRetry: () -> Unit) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
         Text(
             stringResource(if (accessDenied) R.string.profile_access_denied else R.string.profile_unavailable),
             color = MaterialTheme.colorScheme.error,
         )
         androidx.compose.material3.Button(onClick = onRetry) { Text(stringResource(R.string.retry)) }
-        androidx.compose.material3.TextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) }
+        SignOutConfirmation { ask -> TextButton(onClick = ask) { Text(stringResource(R.string.sign_out)) } }
     }
 }
 
@@ -273,7 +272,7 @@ private fun ProfileSetupScreen(account: FirebaseUser, initialNick: String, onSav
     val saveError = stringResource(R.string.profile_save_failed)
     val invalidNick = nick.isNotEmpty() && !isValidNick(nick)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.profile_setup_title), style = MaterialTheme.typography.headlineSmall)
         androidx.compose.material3.OutlinedTextField(
             value = nick,
@@ -309,9 +308,7 @@ private fun ProfileSetupScreen(account: FirebaseUser, initialNick: String, onSav
                 }
             },
         ) { Text(stringResource(R.string.save)) }
-        androidx.compose.material3.TextButton(onClick = { SocialPush.signOut(context) }) {
-            Text(stringResource(R.string.sign_out))
-        }
+        SignOutConfirmation { ask -> TextButton(onClick = ask) { Text(stringResource(R.string.sign_out)) } }
     }
 }
 
@@ -331,7 +328,6 @@ private fun LocalWorkoutsShell(
     notificationRoute: AppNotificationRoute?,
     onNotificationRouteHandled: () -> Unit,
     onConfirm: () -> Unit,
-    onSignOut: () -> Unit,
 ) {
     var destination by rememberSaveable(account.uid) { mutableStateOf(AppDestination.TRAINING) }
     val stateHolder = rememberSaveableStateHolder()
@@ -352,7 +348,7 @@ private fun LocalWorkoutsShell(
                         TextButton(onClick = onConfirm, modifier = Modifier.testTag("login-pending-confirm")) {
                             Text(stringResource(R.string.login_code_title))
                         }
-                        TextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) }
+                        SignOutConfirmation { ask -> TextButton(onClick = ask) { Text(stringResource(R.string.sign_out)) } }
                     }
                 }
             }

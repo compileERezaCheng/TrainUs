@@ -73,6 +73,7 @@ class FirebaseAppFlowTest {
         try {
             scenario = ActivityScenario.launch(MainActivity::class.java)
             waitForTag("auth-submit")
+            compose.onNodeWithTag("auth-toggle").performScrollTo().performClick()
             compose.onNodeWithTag("auth-nick").performTextInput("$nick teste")
             compose.onNodeWithTag("auth-email").performTextInput(email)
             compose.onNodeWithTag("auth-password").performTextInput(password)
@@ -103,9 +104,8 @@ class FirebaseAppFlowTest {
             compose.onNodeWithTag("body-figure-option-FEMALE").assertIsSelected()
             compose.onNodeWithTag("body-figure-option-MALE").performScrollTo().performClick()
             compose.onNodeWithText("Terminar sessão").performScrollTo().performClick()
-            waitForText("Criar conta")
-
-            compose.onNodeWithText("Já tenho conta").performScrollTo().performClick()
+            compose.onNodeWithTag("confirm-sign-out").performClick()
+            waitForTag("auth-submit")
             compose.onNodeWithTag("body-figure-option-FEMALE").assertDoesNotExist()
             compose.onNodeWithTag("auth-email").performTextReplacement(email)
             compose.onNodeWithTag("auth-password").performTextReplacement(password)

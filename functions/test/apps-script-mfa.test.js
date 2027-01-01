@@ -99,6 +99,9 @@ test("a correct code verifies only the session that asked for it and works once"
   });
   assert.equal(emails[0].to, email);
   const code = lastCode();
+  assert.equal(emails[0].subject, "Your TrainUs sign-in code");
+  assert.ok(emails[0].htmlBody.includes(`>${code}<`));
+  assert.ok(!emails[0].htmlBody.includes(email));
   assert.ok(!JSON.stringify((await login.get()).data()).includes(code));
 
   const otherSession = unsignedToken({ ...claimsOf(idToken), auth_time: claimsOf(idToken).auth_time + 5 });

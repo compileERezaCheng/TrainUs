@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.compileerezacheng.trainus.NotificationPreferences
 import com.compileerezacheng.trainus.R
-import com.compileerezacheng.trainus.SocialPush
 import com.compileerezacheng.trainus.data.FirebaseSocialRepository
 import com.compileerezacheng.trainus.data.ProfileLoadState
 import com.compileerezacheng.trainus.domain.AccountProfile
@@ -59,6 +58,7 @@ import com.compileerezacheng.trainus.ui.body.BodyFigure
 import com.compileerezacheng.trainus.ui.body.BodyFigurePicker
 import com.compileerezacheng.trainus.ui.components.BackButton
 import com.compileerezacheng.trainus.ui.components.ProfileAvatar
+import com.compileerezacheng.trainus.ui.components.SignOutConfirmation
 import com.compileerezacheng.trainus.ui.firebaseError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -238,8 +238,8 @@ internal fun ProfileSettingsScreen(
             )
         }
         AppLanguagePicker()
-        OutlinedButton(enabled = !pending, onClick = { SocialPush.signOut(context) }) {
-            Text(stringResource(R.string.sign_out))
+        SignOutConfirmation { ask ->
+            OutlinedButton(enabled = !pending, onClick = ask) { Text(stringResource(R.string.sign_out)) }
         }
     }
 }

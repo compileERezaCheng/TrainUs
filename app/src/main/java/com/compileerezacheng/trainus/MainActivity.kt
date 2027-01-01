@@ -7,11 +7,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import com.compileerezacheng.trainus.data.LocalWorkoutRepository
 import com.compileerezacheng.trainus.data.VerifiedLogin
 import androidx.core.view.WindowCompat
@@ -45,19 +49,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
             TrainUsTheme(blackTheme = blackTheme) {
-                TrainUsApp(
-                    repository = repository,
-                    blackTheme = blackTheme,
-                    onBlackThemeChange = {
-                        settings.edit().putBoolean("blackTheme", it).apply()
-                        blackTheme = it
-                    },
-                    notificationRoute = notificationRoute,
-                    onNotificationRouteHandled = {
-                        notificationRoute = null
-                        NotificationCenter.clearRoute(intent)
-                    },
-                )
+                // The screens without a Scaffold take their background and text colour from here.
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    TrainUsApp(
+                        repository = repository,
+                        blackTheme = blackTheme,
+                        onBlackThemeChange = {
+                            settings.edit().putBoolean("blackTheme", it).apply()
+                            blackTheme = it
+                        },
+                        notificationRoute = notificationRoute,
+                        onNotificationRouteHandled = {
+                            notificationRoute = null
+                            NotificationCenter.clearRoute(intent)
+                        },
+                    )
+                }
             }
         }
     }

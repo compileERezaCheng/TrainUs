@@ -39,6 +39,8 @@ const authRetry = document.getElementById("auth-retry");
 const authSubmit = document.getElementById("auth-submit");
 const authError = document.getElementById("auth-error");
 const authConfigNote = document.getElementById("auth-config-note");
+const signOutDialog = document.getElementById("sign-out-dialog");
+const signOutMessage = document.getElementById("sign-out-message");
 const firebaseConfigured = Boolean(firebaseConfig?.apiKey && firebaseConfig?.authDomain && firebaseConfig?.projectId && firebaseConfig?.appId);
 // The last session confirmed in this browser. It lets the app open offline.
 const VERIFIED_KEY = "trainus.session.v1";
@@ -388,6 +390,8 @@ function updateSyncLabel() {
   }
   const retry = document.getElementById("settings-sync-retry");
   if (retry) retry.hidden = !(sync?.readError || sync?.writeError);
+  // Workouts can be saved or added while the dialog is open.
+  if (signOutDialog.open) updateSignOutMessage();
 }
 
 function receiveCloudState(nextState, visibleRoutes = []) {
@@ -614,6 +618,7 @@ function closeAccount(keepData = false) {
   writeItem(VERIFIED_KEY, null);
   writeItem(CODE_KEY, null);
   signOutConfirmed = false;
+  signOutDialog.close();
   stopSync();
   social?.dispose();
   social = null;
@@ -826,15 +831,26 @@ async function resetPassword(email) {
   updateAuthControls();
 }
 
+function updateSignOutMessage() {
+  const pending = unsyncedWorkouts(currentUid ?? pendingUser?.uid).length;
+  const unreadable = storage && storageIssue;
+  const erased = " Ao terminares sessão, os dados deste navegador são apagados e ";
+  const message = !pending && !unreadable
+    ? "Os treinos guardados na tua conta não são apagados. Voltas a vê-los quando iniciares sessão."
+    : !cloudSync?.historyReady || unreadable
+      ? "Neste momento não é possível confirmar que todos os treinos estão guardados na conta." + erased + "os treinos que não estiverem guardados perdem-se."
+      : pending === 1 ? "Tens 1 treino que ainda não está guardado na conta." + erased + "esse treino perde-se."
+        : "Tens " + pending + " treinos que ainda não estão guardados na conta." + erased + "esses treinos perdem-se.";
+  if (signOutMessage.textContent !== message) signOutMessage.textContent = message;
+}
+
+function askSignOut() {
+  if (!currentUid && pendingUser) loadWorkspace(pendingUser.uid);
+  updateSignOutMessage();
+  signOutDialog.showModal();
+}
+
 async function signOut() {
-  const uid = currentUid ?? pendingUser?.uid;
-  if (uid && !currentUid) loadWorkspace(uid);
-  const pending = uid ? unsyncedWorkouts(uid).length : 0;
-  const unreadable = uid && storage && storageIssue;
-  if ((pending || unreadable) && !window.confirm((!cloudSync?.historyReady || unreadable
-    ? "Neste momento não é possível confirmar que todos os treinos estão guardados na conta."
-    : pending === 1 ? "Tens 1 treino que ainda não está guardado na conta." : "Tens " + pending + " treinos que ainda não estão guardados na conta.") +
-    " Ao terminares sessão, os dados deste navegador são apagados e esses treinos perdem-se. Terminar sessão?")) return;
   authBusyAction = "sign-out";
   signOutConfirmed = true;
   render();
@@ -1659,8 +1675,19 @@ document.body.addEventListener("click", (event) => {
     if (pendingUser) void checkSession(pendingUser);
     else void initializeAuthentication();
   } else if (action === "sign-out" && auth) {
-    void signOut();
+    askSignOut();
   }
+});
+
+signOutDialog.addEventListener("click", (event) => {
+  const choice = event.target.closest("button")?.value;
+  if (!choice) return;
+  signOutDialog.close();
+  if (choice === "confirm") void signOut();
+});
+// The page can be rendered again while the dialog is open, which replaces the button that opened it.
+signOutDialog.addEventListener("close", () => {
+  (currentUser ? view.querySelector('[data-auth-action="sign-out"]') : authSignOut)?.focus();
 });
 
 authForm.addEventListener("input", () => {

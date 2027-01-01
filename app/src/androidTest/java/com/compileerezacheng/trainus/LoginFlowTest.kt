@@ -77,6 +77,8 @@ class LoginFlowTest {
         auth.signOut()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             waitForTag("auth-submit")
+            compose.onNodeWithTag("auth-nick").assertDoesNotExist()
+            compose.onNodeWithTag("auth-toggle").performScrollTo().performClick()
             compose.onNodeWithTag("auth-nick").performTextInput("Nick$suffix")
             compose.onNodeWithTag("auth-email").performTextInput(email)
             compose.onNodeWithTag("auth-password").performTextInput("1234567")
@@ -86,7 +88,7 @@ class LoginFlowTest {
             compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
             waitForText(context.getString(R.string.auth_create_failed))
 
-            compose.onNodeWithText("Já tenho conta").performScrollTo().performClick()
+            compose.onNodeWithTag("auth-toggle").performScrollTo().performClick()
             for (missing in listOf(email, "nobody-$suffix@example.test")) {
                 compose.onNodeWithTag("auth-email").performScrollTo().performTextReplacement(missing)
                 compose.onNodeWithTag("auth-forgot-password").performScrollTo().performClick()
@@ -198,10 +200,13 @@ class LoginFlowTest {
                 waitForText("Treino 1")
                 assertFalse(VerifiedLogin.isFor(context, uid))
                 compose.onNodeWithText("Terminar sessão").performClick()
+                compose.onNodeWithText("Cancelar").performClick()
+                assertEquals(uid, auth.currentUser?.uid)
+                compose.onNodeWithText("Terminar sessão").performClick()
+                compose.onNodeWithTag("confirm-sign-out").performClick()
 
                 // Knowing the password is not enough to see them again.
                 waitForTag("auth-submit")
-                compose.onNodeWithText("Já tenho conta").performScrollTo().performClick()
                 compose.onNodeWithTag("auth-email").performScrollTo().performTextInput("old-$suffix@example.test")
                 compose.onNodeWithTag("auth-password").performScrollTo().performTextInput("secret123")
                 compose.onNodeWithTag("auth-submit").performScrollTo().performClick()

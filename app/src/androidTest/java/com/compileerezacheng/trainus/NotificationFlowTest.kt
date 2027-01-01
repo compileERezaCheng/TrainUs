@@ -147,7 +147,6 @@ class NotificationFlowTest {
 
             auth.signOut()
             waitForTag("auth-submit")
-            compose.onNodeWithText("J\u00E1 tenho conta").performScrollTo().performClick()
             compose.onNodeWithTag("auth-email").performTextReplacement(bEmail)
             compose.onNodeWithTag("auth-password").performTextReplacement(password)
             compose.onNodeWithTag("auth-submit").performClick()

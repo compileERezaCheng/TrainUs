@@ -1,6 +1,8 @@
 <resources>
     <string name="app_name">TrainUs</string>
     <string name="language_setting">Idioma: %1$s</string>
+    <!-- Names the language of this file. -->
+    <string name="language_name">Português</string>
     <string name="language_system">Idioma do sistema</string>
     <string name="language_portuguese">Português (Portugal)</string>
     <string name="language_english">English</string>
@@ -45,11 +47,13 @@
     <string name="invite_code_copied">Código copiado.</string>
     <string name="create_account">Criar conta</string>
     <string name="sign_in">Iniciar sessão</string>
-    <string name="auth_intro">Cria uma conta para treinar com os teus grupos.</string>
+    <string name="auth_welcome_back">Olá de novo</string>
+    <string name="auth_intro">Inicia sessão para treinar com os teus grupos.</string>
     <string name="auth_error">Não foi possível autenticar a conta.</string>
     <string name="auth_create_failed">Não foi possível criar uma conta com estes dados. Se já tens conta, inicia sessão ou recupera a palavra-passe.</string>
     <string name="auth_too_many_requests">Demasiadas tentativas. Espera alguns minutos e tenta novamente.</string>
     <string name="auth_locked">Demasiadas tentativas falhadas. Podes tentar novamente daqui a %1$s. Se não te lembras da palavra-passe, recupera-a.</string>
+    <string name="auth_or">ou</string>
     <string name="auth_google">Continuar com o Google</string>
     <string name="auth_google_mismatch">Esta conta Google não corresponde ao e-mail confirmado na tua conta TrainUs. Entra com o e-mail e a palavra-passe.</string>
     <string name="auth_no_google_account">Não há nenhuma conta Google disponível neste dispositivo.</string>
@@ -57,6 +61,7 @@
     <string name="password_reset_sent">Se existir uma conta com este e-mail, vais receber uma mensagem para repor a palavra-passe.</string>
     <string name="password_length">Usa pelo menos 8 caracteres.</string>
     <string name="login_code_title">Confirma o início de sessão</string>
+    <string name="login_code_check_email">Vê o teu e-mail</string>
     <string name="login_code_sent">Enviámos um código de 6 dígitos para %1$s. É válido durante 10 minutos.</string>
     <string name="login_code_help">Introduz o código de 6 dígitos que enviámos para o teu e-mail.</string>
     <string name="login_code">Código</string>
@@ -86,8 +91,8 @@
     <string name="password">Palavra-passe</string>
     <string name="show_password">Mostrar palavra-passe</string>
     <string name="hide_password">Ocultar palavra-passe</string>
-    <string name="go_to_sign_in">Já tenho conta</string>
-    <string name="go_to_create_account">Criar conta nova</string>
+    <string name="auth_have_account">Já tens conta?</string>
+    <string name="auth_no_account">Ainda não tens conta?</string>
     <string name="profile_setup_title">Completa o teu perfil</string>
     <string name="profile_title">Perfil</string>
     <string name="profile_settings">Definições</string>
@@ -108,6 +113,8 @@
     <string name="account_uid">UID da conta</string>
     <string name="copy_uid">Copiar UID</string>
     <string name="sign_out">Terminar sessão</string>
+    <string name="sign_out_title">Terminar sessão?</string>
+    <string name="sign_out_text">Os teus treinos ficam guardados neste telemóvel. Para usares grupos e amigos, tens de voltar a entrar.</string>
     <string name="groups_title">Grupos</string>
     <string name="groups_offline">Não foi possível carregar os grupos. Os treinos guardados continuam disponíveis.</string>
     <string name="group_limit">Pertences a %1$d de 3 grupos.</string>
