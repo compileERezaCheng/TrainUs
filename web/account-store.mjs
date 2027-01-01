@@ -70,6 +70,34 @@ export function mergeHistory(local, synced) {
     Date.parse(b.completedAt) - Date.parse(a.completedAt) || a.id.localeCompare(b.id));
 }
 
+// The workouts to mention before signing out, including the one in progress.
+export function localOnlyWorkouts({ active, history }, syncedIds, editedId) {
+  return [...(active?.sets.length ? [active] : []), ...history.filter(({ id }) => !syncedIds?.has(id) || id === editedId)];
+}
+
+// Everything in a workspace that the account does not have. `edit` is the stored text of an unfinished edit.
+export function localOnlyData({ active, history, bodyFigure, bodyFigurePending, pendingProfileNick }, edit, syncedIds) {
+  return [active, ...history.filter(({ id }) => !syncedIds?.has(id)), bodyFigurePending && bodyFigure, pendingProfileNick, edit]
+    .filter(Boolean).map((item) => JSON.stringify(item));
+}
+
+// Deletes an account's data from this browser, unless what is stored now has local-only data that is not in
+// `confirmed`. Another tab may have saved it a moment ago. Returns false if the data was kept.
+export function deleteWorkspace(storage, key, editKey, syncedIds, confirmed = { data: [] }) {
+  try {
+    const raw = storage.getItem(key);
+    const edit = storage.getItem(editKey);
+    // Unreadable data is only deleted if the user was told about it and it has not changed.
+    const workspace = raw === null || raw === confirmed.unreadable ? { history: [] } : parseWorkspace(raw);
+    if (localOnlyData(workspace, edit, syncedIds).some((item) => !confirmed.data.includes(item))) return false;
+    storage.removeItem(key);
+    storage.removeItem(editKey);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function guestWorkoutsForAccount(guest, account) {
   const existing = new Set(account.history.map((workout) => workout.id));
   const history = (guest?.history ?? []).filter((workout) => !existing.has(workout.id));

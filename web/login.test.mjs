@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countdown, exchangeSession, mfaMessage, mfaRequest, sessionOf, signInFailed, signInSucceeded, signInWait } from "./login.mjs";
+import { countdown, exchangeSession, mfaMessage, mfaRequest, revokeSession, sessionActive, sessionOf, signInFailed, signInSucceeded, signInWait } from "./login.mjs";
 
 function memoryStorage() {
   const items = new Map();
@@ -45,6 +45,7 @@ test("messages show the attempts and time left", () => {
   assert.match(mfaMessage({ error: "wrong-code", attemptsLeft: 2 }), /Restam 2 tentativas/);
   assert.match(mfaMessage({ error: "wrong-code", attemptsLeft: 1 }), /Resta 1 tentativa/);
   assert.match(mfaMessage({ error: "quota", retryAfter: 601 }), /11 minutos/);
+  assert.match(mfaMessage({ error: "quota", retryAfter: 20 * 3600 + 1 }), /21 horas/);
   assert.match(mfaMessage({ error: "quota" }), /amanhã/);
   assert.equal(countdown(59001), "1:00");
   assert.equal(countdown(9000), "0:09");
@@ -67,6 +68,27 @@ test("only custom tokens with a valid session claim can reuse a verified session
     assert.notEqual(sessionOf(raw).key, verified.key);
   }
   assert.equal(sessionOf(user("google.com")).provider, "google.com");
+});
+
+test("only an answer from the server ends a session", async () => {
+  const account = user("custom", "a".repeat(32));
+  const read = (answer) => ({ doc: (_, ...path) => path.join("/"), getDocFromServer: answer });
+  const path = "mfaSessions/u1/sessions/" + "a".repeat(32);
+  assert.equal(await sessionActive(read(async (ref) => ({ exists: () => ref === path })), null, account), true);
+  assert.equal(await sessionActive(read(async () => ({ exists: () => false })), null, account), false);
+  assert.equal(await sessionActive(read(async () => { throw { code: "permission-denied" }; }), null, account), false);
+  await assert.rejects(sessionActive(read(async () => { throw { code: "unavailable" }; }), null, account), { code: "unavailable" });
+});
+
+test("signing out deletes the current session and never waits for a missing connection", async () => {
+  const id = "a".repeat(32);
+  const deleted = [];
+  const sdk = (answer) => ({ doc: (_, ...path) => path.join("/"), deleteDoc: (path) => { deleted.push(path); return answer(); } });
+  await revokeSession(sdk(async () => {}), null, user("custom", id));
+  await revokeSession(sdk(() => new Promise(() => {})), null, user("custom", id), 10);
+  await revokeSession(sdk(async () => { throw { code: "permission-denied" }; }), null, user("custom", id));
+  assert.deepEqual(deleted, Array(3).fill("mfaSessions/u1/sessions/" + id));
+  await revokeSession(sdk(assert.fail), null, user("password"));
 });
 
 test("the exchange blocks mismatched identities before Firebase persists them", async () => {

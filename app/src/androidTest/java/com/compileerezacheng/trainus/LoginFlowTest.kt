@@ -35,6 +35,8 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
 import java.io.ByteArrayOutputStream
+import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -258,6 +260,65 @@ class LoginFlowTest {
             assertFalse(VerifiedLogin.isFor(context, uid))
             assertEquals(1, runBlocking { workouts.getWorkoutHistory(uid) }.size)
         }
+    }
+
+    @Test
+    fun anExpiredSessionGoesBackToSignInAndKeepsTheActiveWorkout() {
+        val workouts = LocalWorkoutRepository(context)
+        val uid = accountWithActiveWorkout(workouts, Instant.now() - Duration.ofDays(91))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitForText(context.getString(R.string.login_session_invalid))
+            assertNull(auth.currentUser)
+            assertFalse(VerifiedLogin.isFor(context, uid))
+            assertEquals(1, runBlocking { workouts.getActiveWorkout(uid) }?.sets?.size)
+        }
+    }
+
+    @Test
+    fun withoutAConnectionTheSessionStaysOpenAndSigningOutStillWorks() {
+        val firestore = FirebaseFirestore.getInstance()
+        val workouts = LocalWorkoutRepository(context)
+        val uid = accountWithActiveWorkout(workouts, Instant.now())
+        runBlocking { firestore.disableNetwork().awaitResult() }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                waitForText("Grupos")
+                assertTrue(VerifiedLogin.isFor(context, uid))
+                SocialPush.signOut(context)
+                waitForTag("auth-submit")
+                compose.onNodeWithText(context.getString(R.string.login_session_invalid)).assertDoesNotExist()
+                assertEquals(1, runBlocking { workouts.getActiveWorkout(uid) }?.sets?.size)
+            }
+        } finally {
+            runBlocking { firestore.enableNetwork().awaitResult() }
+        }
+    }
+
+    @Test
+    fun aDeletedSessionCountsAsEnded() = runBlocking {
+        val verification = LoginVerification()
+        val user = checkNotNull(
+            auth.createUserWithEmailAndPassword("revoke-$suffix@example.test", "secret123").awaitResult().user,
+        )
+        user.verifySession()
+        val current = checkNotNull(auth.currentUser)
+        assertFalse(verification.hasEnded(current))
+        verification.revoke(current)
+        assertTrue(verification.hasEnded(current))
+    }
+
+    /** Opens as a session that this device had already confirmed. */
+    private fun accountWithActiveWorkout(workouts: LocalWorkoutRepository, verifiedAt: Instant): String = runBlocking {
+        val user = checkNotNull(
+            auth.createUserWithEmailAndPassword("active-$suffix@example.test", "secret123").awaitResult().user,
+        )
+        user.saveDisplayName("Ativo$suffix")
+        user.verifySession(verifiedAt = verifiedAt)
+        VerifiedLogin.save(context, user.uid)
+        val workout = workouts.startOrResumeWorkout(User(user.uid, "Ativo$suffix"))
+        val bench = Exercise("bench-press", "Supino", setOf(MuscleGroup.CHEST))
+        workouts.recordSet(user.uid, workout.id, ExerciseSet(bench, 8, 40.0))
+        user.uid
     }
 
     @Test

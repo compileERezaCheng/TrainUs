@@ -23,6 +23,18 @@ Abre as permissões **dessa conta de serviço** e concede à conta Google que pu
 
 Para atualizar o código, usa **Implementar → Gerir implementações → Editar → Nova versão**. Assim o URL mantém-se.
 
+### Atualizar um serviço que já está em produção
+
+Segue esta ordem:
+
+1. Atualiza `Código.gs` e publica uma nova versão da implementação. O manifesto não tem permissões novas. Não executes `pinExistingAccounts`.
+2. Testa um início de sessão com código e outro com Google.
+3. Publica as regras e a WebApp. Disponibiliza o novo APK.
+
+O serviço novo funciona com as regras e as apps anteriores. As apps já instaladas também funcionam com as regras novas, mas não apagam a sessão no servidor quando o utilizador termina sessão. Passados 90 dias, mostram erros de acesso até o utilizador terminar sessão e voltar a entrar. Os treinos do Android ficam no telemóvel.
+
+Ao publicar as regras, as sessões confirmadas há mais de 90 dias terminam logo.
+
 ## Pôr em produção
 
 O serviço, as regras e as novas versões das apps dependem uns dos outros. Publica-os juntos. As versões antigas deixam de funcionar nesse momento.
@@ -50,7 +62,7 @@ O serviço, as regras e as novas versões das apps dependem uns dos outros. Publ
 
 8. Testa com uma conta tua, primeiro com palavra-passe e depois com Google. Cria também uma conta de teste em cada cliente. Depois de guardar o nick, confirma que o fornecedor continua a ser `custom`, que o token mantém `trainusSession` e que consegues sincronizar um treino. Não registes o token nos logs. O serviço só funciona depois de as regras estarem publicadas. Se falhar, repõe as regras e a WebApp anteriores na consola do Firebase.
 
-Não voltes a executar `pinExistingAccounts` depois disto. As contas criadas mais tarde passariam a usar os emails reservados às contas antigas.
+Não voltes a executar `pinExistingAccounts` depois disto. As contas criadas mais tarde e ainda por confirmar passariam a usar os emails reservados e ficariam presas ao email atual.
 
 A função não marca os emails como verificados, de propósito. Se marcasse, uma conta criada por outra pessoa com o teu email manteria a palavra-passe dela depois de entrares com Google.
 
@@ -81,7 +93,7 @@ Com Google, `send` confirma a sessão sem enviar email ou responde `google-misma
 | `locked` | Três tentativas falhadas. Pede outro código. |
 | `expired` | Código expirado, já usado ou de outro início de sessão. |
 | `too-soon` | Espera o tempo indicado em `retryAfter`. |
-| `quota` | Cinco envios na última hora. Sem `retryAfter`, acabou a quota diária do serviço ou a parte reservada às contas novas. |
+| `quota` | Com `retryAfter`: cinco envios na última hora, dez nas últimas 24 horas ou 30 pedidos numa hora. Os pedidos com Google também contam. Sem `retryAfter`: acabou a quota diária do serviço ou a parte das contas novas. |
 | `google-mismatch` | O serviço não conseguiu confirmar o endereço Google. Entra com palavra-passe. |
 | `invalid-token` | Volta a iniciar sessão. |
 | `invalid-request` | Pedido mal formado ou código sem 6 dígitos. Não gasta uma tentativa. |
@@ -93,10 +105,13 @@ Para testar, entra com a mesma conta em dois navegadores independentes. Confirma
 
 ## Dados
 
-- `loginCodes/{uid}` guarda o HMAC do código, a validade, as tentativas e os envios da última hora. Cada envio limpa até 20 documentos com mais de uma hora.
-- `mfaSessions/{uid}/sessions/{trainusSession}` identifica uma sessão confirmada. O serviço gera um identificador aleatório e inclui-o no token assinado. Apagar o documento retira o acesso dessa sessão ao Firestore.
-- `mfaUsage/newAccounts` conta os emails enviados hoje (UTC) às contas novas.
-- `mfaSessions/{uid}` guarda o primeiro email confirmado ou o endereço registado por `pinExistingAccounts`, que também marca a conta com `existing`. Os códigos seguintes vão sempre para esse endereço e a conta Google tem de o usar. Se o utilizador mudar de email, confirma a identidade antes de atualizar o registo.
+- `loginCodes/{uid}` guarda o HMAC do código, a validade, as tentativas e os envios das últimas 24 horas. Cada envio limpa até 20 documentos sem envios nesse período.
+- `mfaSessions/{uid}/sessions/{trainusSession}` identifica uma sessão confirmada. O serviço gera um identificador aleatório e inclui-o no token assinado. A sessão dura 90 dias a partir de `verifiedAt`. Apagar o documento retira o acesso dessa sessão ao Firestore. As apps apagam o da própria sessão quando o utilizador termina sessão com ligação à Internet. Os documentos expirados não são apagados automaticamente.
+- `mfaUsage/newAccounts` conta os emails enviados hoje (UTC) às contas novas, ou seja, sem documento `mfaSessions/{uid}`. Estas contas partilham 40 emails por dia e não usam os últimos 50 da quota.
+- `mfaSessions/{uid}` guarda o primeiro email confirmado ou o endereço registado por `pinExistingAccounts`. O campo `existing` dos documentos antigos já não é usado. Os códigos seguintes vão sempre para esse endereço e a conta Google tem de o usar. Se o utilizador mudar de email, confirma a identidade antes de atualizar o registo.
+- O CacheService guarda as chaves públicas da Google até 6 horas e a contagem de pedidos por conta e fornecedor durante uma hora. Com Google, cada conta Google associada tem a sua contagem.
+
+O serviço verifica a assinatura de cada token com essas chaves antes de fazer pedidos ao Firestore. Se o token indicar uma chave desconhecida, volta a pedi-las no máximo de 5 em 5 minutos, ou passado 1 minuto se o pedido falhar. Uma chave nova da Google pode demorar esse tempo a ser aceite.
 
 Depois de um código certo, o serviço marca o email como verificado se ainda for o endereço que recebeu o código. Se falhar, volta a tentar no próximo código correto. Sem isso, o Firebase pode remover a palavra-passe quando o dono entrar com Google.
 
@@ -104,5 +119,9 @@ Depois de um código certo, o serviço marca o email como verificado se ainda fo
 
 - **Conta Firebase Authentication**. O código protege os dados no Firestore. Quem souber a palavra-passe continua a poder mudá-la, pedir a mudança do email ou apagar a conta se essa opção estiver ativa.
 - **Contas novas**. Até à primeira confirmação, quem souber a palavra-passe pode mudar o email. Também não é possível detetar alterações anteriores à execução de `pinExistingAccounts`.
-- **Pedidos repetidos**. Quem souber a palavra-passe pode gastar os cinco envios por hora. Cada envio invalida o código anterior. Muda a palavra-passe se receberes códigos que não pediste.
-- **Quota de emails**. Uma conta Gmail envia cerca de 100 emails por dia. As contas novas usam no máximo 40 por dia no total e nunca os últimos 50. Pedidos para contas antigas também podem esgotar a quota.
+- **Pedidos repetidos**. Quem souber a palavra-passe pode gastar os envios dessa conta (cinco por hora e dez por 24 horas). Cada envio invalida o código anterior. Muda a palavra-passe se receberes códigos que não pediste.
+- **Quota de emails**. Uma conta Gmail envia cerca de 100 emails por dia. As contas novas usam no máximo 40 por dia no total e nunca os últimos 50. Várias contas já confirmadas, com até dez envios cada, também podem esgotar a quota em conjunto.
+- **Limite de pedidos**. O CacheService não é atómico, por isso muitos pedidos em paralelo podem ultrapassar os 30 por hora. O limite é por conta, por isso quem tiver muitas contas registadas ainda pode esgotar a quota diária de pedidos até ela ser reposta. Os limites dos códigos ficam no Firestore e não são ultrapassados.
+- **Execuções simultâneas**. O Apps Script limita quantas execuções correm ao mesmo tempo. Quem enviar muitos pedidos, mesmo com tokens falsos, pode ocupar essas vagas e atrasar ou impedir outros inícios de sessão.
+- **Terminar sessão sem ligação**. A sessão termina no dispositivo, mas continua válida no servidor até fazer 90 dias ou o documento ser apagado.
+- **Notificações depois de a sessão expirar**. O telemóvel mantém o registo de notificações até ao próximo início de sessão. Essas notificações não têm conteúdo e a app ignora-as.

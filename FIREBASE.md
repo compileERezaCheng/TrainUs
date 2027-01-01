@@ -65,9 +65,9 @@ To try a hosted build on a phone, create a preview URL from the root with `.\fun
 
 Every sign-in needs a verified session before it gets Firestore access. For a password sign-in, the user enters a six-digit code sent by email. For a Google sign-in there is no code, but the Google email must match the first email verified for the account, or the account's own email if none was verified yet. This stops someone who only knows the password from linking their own Google account. The Apps Script web app in `functions/apps-script-auth/` does both checks. Its [README](functions/apps-script-auth/README.md) has the deployment steps and the request format. Clients read its URL from `TRAINUS_MFA_URL` in `.env`.
 
-After a successful check the client exchanges a short-lived [Firebase custom token](https://firebase.google.com/docs/auth/admin/create-custom-tokens) using `signInWithCustomToken`. The rules require the custom provider and a matching `mfaSessions/{uid}/sessions/{trainusSession}` document. A token refresh preserves the session claim. Configure IAM signing as described in the service README before deploying.
+After a successful check the client exchanges a short-lived [Firebase custom token](https://firebase.google.com/docs/auth/admin/create-custom-tokens) using `signInWithCustomToken`. The rules require the custom provider and a matching `mfaSessions/{uid}/sessions/{trainusSession}` document. A token refresh preserves the session claim. A session lasts 90 days from its `verifiedAt`. Signing out deletes the session document of that device when there is a connection. Clients can only delete their own, and the rules refuse to read an expired one. When a session has expired or was deleted, both clients go back to sign-in and keep the local workouts that are not in the account. Having no connection does not end a session. Configure IAM signing as described in the service README before deploying.
 
-Publish the rules and both clients together, following the order in the README. Run `pinExistingAccounts` in the Apps Script editor just before that. The code protects the data in Firestore, not the Firebase Authentication account. Someone with the password can still change it or request an email change. The README lists the other limits.
+For the first rollout, publish the rules and both clients together, following the order in the README, and run `pinExistingAccounts` in the Apps Script editor just before that. Do not run it again afterwards. To update a service that is already in production, follow [the upgrade steps](functions/apps-script-auth/README.md#atualizar-um-serviço-que-já-está-em-produção). The code protects the data in Firestore, not the Firebase Authentication account. Someone with the password can still change it or request an email change. The README lists the other limits.
 
 To test locally, start the emulators as shown above and run the service in another terminal, from `functions/`:
 
@@ -75,7 +75,7 @@ To test locally, start the emulators as shown above and run the service in anoth
 npm.cmd run start:mfa
 ```
 
-It runs the same `Code.js` against the emulators on `http://127.0.0.1:9199` and prints each code in the terminal instead of sending an email. The daily email limit for new accounts is off there. Set `TRAINUS_MFA_URL=http://127.0.0.1:9199` for the web app, or `http://10.0.2.2:9199` for the Android emulator.
+It runs the same `Code.js` against the emulators, after signing their unsigned ID tokens with a local key, on `http://127.0.0.1:9199` and prints each code in the terminal instead of sending an email. The daily email limit for new accounts is off there. Set `TRAINUS_MFA_URL=http://127.0.0.1:9199` for the web app, or `http://10.0.2.2:9199` for the Android emulator.
 
 ## Write limits and group roles
 
@@ -86,7 +86,7 @@ It runs the same `Code.js` against the emulators on `http://127.0.0.1:9199` and 
 
 ## Chat retention
 
-The chat keeps seven UTC calendar days, including today. For example, messages from December 1 expire at 00:00 UTC on December 8. The Firestore rules block client reads of expired messages. The Apps Script worker deletes expired documents in batches.
+The chat keeps seven UTC calendar days, including today. For example, messages from December 1 expire at 00:00 UTC on December 8. The Firestore rules block client reads of expired messages. Once an hour, the Apps Script worker deletes up to 2,000 expired messages in batches of 500. A larger backlog continues in the next hours.
 
 To change the retention period, set the integer `retentionDays` (1 to 365) on the Firestore document `appConfig/chat`. Both the app and the rules read this value and default to seven days. Changing it applies to existing messages as well.
 
@@ -113,6 +113,15 @@ The standalone TrainUs push worker can run on a PC for testing or on an always-o
 
 The private TrainUs Push Apps Script project uses the source in `functions/apps-script/`. It checks Firestore every minute and uses the same delivery records as the Node worker. The Android app receives the same FCM payloads.
 
-Keep `Código.gs` and `appsscript.json` in sync with `Code.js` and `appsscript.json` in the repository. Run `installTrainUsPush` with the Google account that has Firestore and FCM access to `train-us-beta`. Authorize the requested scopes in the Google dialog. The installer checks the Firestore queries and makes a validation-only FCM request before adding the trigger. It logs `TrainUs cloud push scheduled.` on success. Publish the compatible web client and make Android 0.1.4 available before switching the worker to date-filtered friend requests. The worker also cleans up expired group messages in batches of up to 100 per hour.
+Keep `Código.gs` and `appsscript.json` in sync with `Code.js` and `appsscript.json` in the repository. Run `installTrainUsPush` with the Google account that has Firestore and FCM access to `train-us-beta`. Authorize the requested scopes in the Google dialog. The installer checks the Firestore queries and makes a validation-only FCM request before adding the trigger. It logs `TrainUs cloud push scheduled.` on success. Publish the compatible web client and make Android 0.1.4 available before switching the worker to date-filtered friend requests.
+
+The worker limits its use of the daily UrlFetch quota. A consumer Google account gets about 20,000 calls for all its scripts together, so the sign-in script shares them when it runs under the same account. Running the two scripts under separate Google accounts removes this shared limit.
+
+- **Group messages:** each device gets one push per group and run, for the newest message. The Android notification is generic, so that push also covers the older messages.
+- **Daily total:** the worker stops after 12,000 calls per UTC day, including its regular checks. It logs this once and starts again the next UTC day with the events of the past hour. The hourly cleanup continues and is not counted. Change `totalDailyFetches` in `Code.js` to adjust it.
+- **Limit per author:** each author can cause about 3,000 calls per UTC day, for group messages and friend requests together. A push normally takes three. In a group with 20 devices, that is about 50 separate minutes with messages from the same author. Past the limit, only that author's pushes stop. Messages and requests are still delivered in the app. Change `authorDailyFetches` in `Code.js` to adjust it.
+- **Failed sends:** a temporary FCM error is tried again every minute until the event is an hour old, and does not count towards the author's limit. After temporary errors for three people in a row, the run stops. Any other rejection is final for that device and message. Only an unregistered installation is removed.
+
+The script properties `trainus.pushUsage`, `trainus.lastSuccessfulPoll` and `trainus.lastCleanup` hold this state. Delete `trainus.pushUsage` to reset the daily total and the limits per author.
 
 Check that `runTrainUsPush` appears under **Acionadores**, and that a time-driven execution succeeds under **Execuções**. Stop the local Node worker and test a new friend request and a new group message with the Android app in the background. To roll back, remove the Apps Script trigger and restart the Node worker.

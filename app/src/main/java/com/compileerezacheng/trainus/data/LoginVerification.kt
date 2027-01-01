@@ -5,7 +5,9 @@ import com.compileerezacheng.trainus.BuildConfig
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import java.net.HttpURLConnection
 import java.net.URL
@@ -70,10 +72,29 @@ internal fun loginSessionId(provider: String?, claim: Any?): String? =
 
 /** Client of functions/apps-script-auth, which verifies each sign-in. */
 internal class LoginVerification(private val db: FirebaseFirestore = FirebaseFirestore.getInstance()) {
-    suspend fun isVerified(user: FirebaseUser): Boolean {
+    private suspend fun session(user: FirebaseUser): DocumentReference? {
         val token = user.getIdToken(false).awaitResult()
-        val session = loginSessionId(token.signInProvider, token.claims["trainusSession"]) ?: return false
-        return db.document("mfaSessions/${user.uid}/sessions/$session").get(Source.SERVER).awaitResult().exists()
+        return loginSessionId(token.signInProvider, token.claims["trainusSession"])
+            ?.let { db.document("mfaSessions/${user.uid}/sessions/$it") }
+    }
+
+    /** Throws if the server does not answer, for example without a connection. */
+    suspend fun isVerified(user: FirebaseUser): Boolean = session(user)?.let { isActive(it) } == true
+
+    /** Whether the user had a verified session that was deleted or is more than 90 days old. */
+    suspend fun hasEnded(user: FirebaseUser): Boolean = session(user)?.let { !isActive(it) } == true
+
+    private suspend fun isActive(session: DocumentReference): Boolean = try {
+        session.get(Source.SERVER).awaitResult().exists()
+    } catch (failure: FirebaseFirestoreException) {
+        // The rules refuse to read an expired session.
+        if (failure.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw failure
+        false
+    }
+
+    /** Ends only the session of this device. */
+    suspend fun revoke(user: FirebaseUser) {
+        session(user)?.delete()?.awaitResult()
     }
 
     /** Google sign-ins need no code, so they can be confirmed without asking the user. */

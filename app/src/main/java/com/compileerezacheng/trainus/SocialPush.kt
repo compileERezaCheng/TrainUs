@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.ClearCredentialException
+import com.compileerezacheng.trainus.data.LoginVerification
 import com.compileerezacheng.trainus.data.VerifiedLogin
 import com.compileerezacheng.trainus.data.awaitResult
 import com.google.firebase.auth.FirebaseAuth
@@ -74,27 +75,38 @@ internal object SocialPush {
         }
     }
 
-    fun signOut(context: Context) {
+    /** Returns false if the user is already being signed out. */
+    fun signOut(context: Context): Boolean {
+        if (signingOut) return false
         val auth = FirebaseAuth.getInstance()
         if (BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotEmpty()) forgetGoogleAccount(context)
-        if (!enabled || auth.currentUser?.let { VerifiedLogin.isFor(context, it.uid) } != true) {
-            auth.signOut()
-            return
-        }
-        if (signingOut) return
         signingOut = true
         syncJob?.cancel()
         scope.launch {
             try {
-                withTimeoutOrNull(3_000) { auth.currentUser?.uid?.let { removeBinding(context, it) } }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                Log.w("SocialPush", "Could not remove the installation: ${failure.javaClass.simpleName}")
+                auth.currentUser?.let { user ->
+                    if (enabled && VerifiedLogin.isFor(context, user.uid)) {
+                        beforeSignOut("remove the installation", 3_000) { removeBinding(context, user.uid) }
+                    }
+                    // Last, because nothing else can access Firestore after this.
+                    beforeSignOut("end the session", 2_000) { LoginVerification().revoke(user) }
+                }
             } finally {
                 auth.signOut()
                 signingOut = false
             }
+        }
+        return true
+    }
+
+    /** Signing out must also work without a connection, so a failure or a slow reply does not stop it. */
+    private suspend fun beforeSignOut(task: String, timeout: Long, action: suspend () -> Unit) {
+        try {
+            withTimeoutOrNull(timeout) { action() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w("SocialPush", "Could not $task: ${failure.javaClass.simpleName}")
         }
     }
 

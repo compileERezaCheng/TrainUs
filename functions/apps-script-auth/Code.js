@@ -7,11 +7,21 @@ const codeKeyName = "trainus.codeKey";
 const second = 1000;
 const codeLifetime = 10 * 60 * second;
 const resendCooldown = 60 * second;
-const sendWindow = 60 * 60 * second;
-const maxSends = 5;
+const hour = 60 * 60 * second;
+const sendHistory = 24 * hour;
+const sendLimits = [{ count: 5, period: hour }, { count: 10, period: sendHistory }];
 const maxAttempts = 3;
-// Google allows about 100 emails a day. Accounts created after the rollout cannot use the part reserved
-// for the ones that already existed.
+// Google publishes the keys that sign Firebase ID tokens here. CacheService keeps a value for 6 hours at most.
+const signingKeysUrl = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+const signingKeysName = "trainus.signingKeys";
+const signingKeysCooldownName = "trainus.signingKeysCooldown";
+const maxKeyLifetime = 6 * 60 * 60;
+const keyCooldown = 5 * 60;
+const keyRetry = 60;
+// Five sends an hour with three attempts each stay well below this.
+const maxRequests = 30;
+const requestWindow = hour;
+// Google allows about 100 emails a day. Accounts that were never verified or pinned cannot use the reserved part.
 const reservedEmails = 50;
 const maxNewAccountEmails = 40;
 
@@ -30,8 +40,8 @@ function installTrainUsMfa() {
 
 /**
  * Run from the editor before publishing the full rules. Records the current email of every account, so
- * someone with only the password cannot redirect the first code by changing it. The existing flag gives
- * these accounts the reserved emails, so do not run it again after the rollout.
+ * someone with only the password cannot redirect the first code by changing it. Pinned accounts can use
+ * the reserved emails, so do not run it again after the rollout.
  */
 function pinExistingAccounts() {
   let pinned = 0;
@@ -51,7 +61,7 @@ function pinEmails(users) {
       documents: users.map(({ localId }) => accountName({ uid: localId })),
     }).flatMap(entry => entry.missing ? [entry.missing] : []);
     const writes = users.filter(({ localId }) => missing.includes(accountName({ uid: localId })))
-      .map(({ localId, email }) => pinnedEmail({ uid: localId }, email, { existing: { booleanValue: true } }));
+      .map(({ localId, email }) => pinnedEmail({ uid: localId }, email));
     if (!writes.length || commit(writes)) return writes.length;
   }
   throw apiError("CONTENTION");
@@ -79,46 +89,124 @@ function handleRequest(contents) {
   if (action !== "send" && action !== "verify") return failure("invalid-request");
   if (action === "verify" && !(typeof code === "string" && /^[0-9]{6}$/.test(code))) return failure("invalid-request");
   const now = Date.now();
-  const user = verifiedUser(idToken, now);
+  const user = signedUser(idToken, now);
   if (!user) return failure("invalid-token");
+  const retryAfter = throttle(user, now);
+  if (retryAfter) return failure("quota", { retryAfter });
+  if (!hasFirestoreAccess(user, idToken)) return failure("invalid-token");
   if (action === "verify") return verifyCode(user, code, now);
   return user.provider === "google.com" ? verifyGoogle(user, now) : sendCode(user, now);
 }
 
-/**
- * Firestore checks the signature, project and expiry of a Firebase ID token used as the bearer.
- * The rules only allow this read when the path matches the token's uid, auth_time and provider, so a
- * 200 or 404 proves the decoded claims. The local checks reject other tokens without a request.
- */
-function verifiedUser(idToken, now) {
-  const claims = decodeClaims(idToken);
-  if (!claims || claims.aud !== projectId || claims.iss !== `https://securetoken.google.com/${projectId}` ||
+/** Returns the user of a Firebase ID token signed by Google. Forged tokens are rejected without a request. */
+function signedUser(idToken, now) {
+  const { header, claims, signed, signature } = decodeToken(idToken);
+  if (header?.alg !== "RS256" || typeof header.kid !== "string" ||
+      !claims || claims.aud !== projectId || claims.iss !== `https://securetoken.google.com/${projectId}` ||
       !(claims.exp * second > now) || !["password", "google.com"].includes(claims.firebase?.sign_in_provider) ||
       typeof claims.sub !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(claims.sub) ||
       !Number.isSafeInteger(claims.auth_time) || typeof claims.email !== "string" || !claims.email) return null;
-
-  const user = {
+  const modulus = signingKey(header.kid);
+  if (!modulus || !validSignature(signed, signature, modulus)) return null;
+  return {
     uid: claims.sub, authTime: claims.auth_time, email: claims.email, provider: claims.firebase.sign_in_provider,
     googleId: claims.firebase.identities?.["google.com"]?.[0],
   };
+}
+
+function decodeToken(idToken) {
+  if (typeof idToken !== "string" || idToken.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(idToken)) return {};
+  try {
+    const parts = idToken.split(".");
+    const [header, claims] = parts.slice(0, 2).map(part =>
+      JSON.parse(Utilities.newBlob(webSafeBytes(part)).getDataAsString()));
+    return { header, claims, signed: `${parts[0]}.${parts[1]}`, signature: webSafeBytes(parts[2]) };
+  } catch {
+    return {};
+  }
+}
+
+function webSafeBytes(text) {
+  return Utilities.base64DecodeWebSafe(text.padEnd(Math.ceil(text.length / 4) * 4, "="));
+}
+
+/**
+ * Returns the modulus of a Google signing key, or null if there is no such key. Anyone can send random key
+ * IDs, so an unknown one only causes a request when the cooldown is over, even if the last request failed.
+ */
+function signingKey(kid) {
+  const cache = CacheService.getScriptCache();
+  const cooldown = cache.get(signingKeysCooldownName);
+  let cached = cache.get(signingKeysName);
+  if (!cached && cooldown === "pending") {
+    // Another request may be fetching the keys, or the last one failed.
+    Utilities.sleep(second);
+    cached = cache.get(signingKeysName);
+    if (!cached) throw apiError("SIGNING_KEYS_UNAVAILABLE");
+  }
+  const known = new Map(JSON.parse(cached ?? "[]")).get(kid);
+  if (known || (cached && cooldown)) return known ?? null;
+
+  cache.put(signingKeysCooldownName, "pending", keyRetry);
+  const response = UrlFetchApp.fetch(signingKeysUrl, { muteHttpExceptions: true });
+  if (response.getResponseCode() !== 200) throw apiError(response.getResponseCode());
+  const keys = JSON.parse(response.getContentText()).keys
+    .filter(({ kty, alg, e }) => kty === "RSA" && alg === "RS256" && e === "AQAB").map(({ kid, n }) => [kid, n]);
+  const cacheControl = Object.entries(response.getHeaders()).find(([name]) => name.toLowerCase() === "cache-control")?.[1];
+  const maxAge = Number(/max-age=(\d+)/.exec(cacheControl)?.[1] ?? 0);
+  // At least a minute, because the remaining max-age can be almost zero.
+  const lifetime = Math.min(maxKeyLifetime, Math.max(keyRetry, maxAge));
+  cache.put(signingKeysName, JSON.stringify(keys), lifetime);
+  // CacheService can drop the keys early. After replacing dropped keys, the short cooldown stays, so losing them
+  // again cannot cause a request each time.
+  if (!cooldown) cache.put(signingKeysCooldownName, "fetched", Math.min(keyCooldown, lifetime));
+  return new Map(keys).get(kid) ?? null;
+}
+
+/** RS256 with the public exponent 65537. Apps Script can create these signatures but not verify them. */
+function validSignature(signed, signature, modulus) {
+  const key = hex(webSafeBytes(modulus));
+  // 512 hexadecimal digits are 2048 bits.
+  if (key.length < 512 || signature.length * 2 !== key.length) return false;
+  const n = BigInt(`0x${key}`);
+  const s = BigInt(`0x${hex(signature)}`);
+  if (s >= n) return false;
+  let message = s;
+  for (let bit = 0; bit < 16; bit++) message = message * message % n;
+  message = message * s % n;
+  // The whole PKCS #1 v1.5 message is compared: 00 01, the ff padding, 00, the SHA-256 identifier and the digest.
+  const digest = hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, signed, Utilities.Charset.UTF_8));
+  const expected = "0001" + `003031300d060960864801650304020105000420${digest}`.padStart(key.length - 4, "f");
+  return message.toString(16).padStart(key.length, "0") === expected;
+}
+
+/**
+ * Limits how much of the daily UrlFetch quota one sign-in can use. Returns the seconds to wait, or 0. Each linked
+ * Google account has its own count, so someone who linked theirs with the password cannot use up the owner's.
+ * CacheService is not atomic, so parallel requests can go over. The code limits are kept in Firestore.
+ */
+function throttle(user, now) {
+  const cache = CacheService.getScriptCache();
+  const key = `trainus.requests:${user.uid}:${user.provider}${user.provider === "google.com" ? `:${user.googleId}` : ""}`;
+  const saved = JSON.parse(cache.get(key) ?? "null");
+  const { count, endsAt } = saved?.endsAt > now ? saved : { count: 0, endsAt: now + requestWindow };
+  if (count >= maxRequests) return secondsUntil(endsAt, now);
+  cache.put(key, JSON.stringify({ count: count + 1, endsAt }), secondsUntil(endsAt, now));
+  return 0;
+}
+
+/**
+ * A second check, after the signature. The rules only allow this read when the path matches the token's uid,
+ * auth_time and provider, so 200 and 404 mean that Firestore accepts the token.
+ */
+function hasFirestoreAccess(user, idToken) {
   const response = UrlFetchApp.fetch(documentUrl(`${accountName(user)}/sessions/${user.authTime}_${user.provider}`), {
     headers: { Authorization: `Bearer ${idToken}` }, muteHttpExceptions: true,
   });
   const status = response.getResponseCode();
-  if (status === 200 || status === 404) return user;
-  if (status === 401 || status === 403) return null;
+  if (status === 200 || status === 404) return true;
+  if (status === 401 || status === 403) return false;
   throw apiError(status);
-}
-
-function decodeClaims(idToken) {
-  if (typeof idToken !== "string" || idToken.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]*$/.test(idToken)) return null;
-  try {
-    const payload = idToken.split(".")[1];
-    const bytes = Utilities.base64DecodeWebSafe(payload.padEnd(Math.ceil(payload.length / 4) * 4, "="));
-    return JSON.parse(Utilities.newBlob(bytes).getDataAsString());
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -151,16 +239,15 @@ function sendCode(user, now) {
   const code = newCode(key);
   let email;
   const result = updateState(user, ({ login, account, usage }) => {
-    const sends = (login?.sends ?? []).filter(sentAt => sentAt > now - sendWindow);
+    const sends = (login?.sends ?? []).filter(sentAt => sentAt > now - sendHistory);
     const nextSend = Math.max(0, ...sends) + resendCooldown;
     if (nextSend > now) return { result: failure("too-soon", { retryAfter: secondsUntil(nextSend, now) }) };
-    if (sends.length >= maxSends) {
-      return { result: failure("quota", { retryAfter: secondsUntil(sends[0] + sendWindow, now) }) };
-    }
+    const quotaEnd = Math.max(...sendLimits.map(({ count, period }) => (sends.at(-count) ?? -period) + period));
+    if (quotaEnd > now) return { result: failure("quota", { retryAfter: secondsUntil(quotaEnd, now) }) };
     const day = new Date(now).toISOString().slice(0, 10);
     const newAccountEmails = usage?.fields.day.stringValue === day ? Number(usage.fields.count.integerValue) : 0;
-    const emailsLeft = MailApp.getRemainingDailyQuota() - (account?.existing ? 0 : reservedEmails);
-    if (emailsLeft < 1 || (!account?.existing && newAccountEmails >= maxNewAccountEmails)) return { result: failure("quota") };
+    const emailsLeft = MailApp.getRemainingDailyQuota() - (account ? 0 : reservedEmails);
+    if (emailsLeft < 1 || (!account && newAccountEmails >= maxNewAccountEmails)) return { result: failure("quota") };
 
     // Someone with the password could change the account's email, so the first verified address is kept.
     email = account?.email ?? user.email;
@@ -173,7 +260,7 @@ function sendCode(user, now) {
         authTime: user.authTime, email, codeHash: hashCode(key, user, code), codeExpireAt: now + codeLifetime,
         attempts: 0, sends: [...sends, now],
       },
-      writes: account?.existing ? [] : [{
+      writes: account ? [] : [{
         update: { name: usageName, fields: {
           day: { stringValue: day }, count: { integerValue: String(newAccountEmails + 1) },
         } },
@@ -269,9 +356,9 @@ function verifiedSession(user, account, email, now) {
   };
 }
 
-function pinnedEmail(user, email, flags = {}) {
+function pinnedEmail(user, email) {
   return {
-    update: { name: accountName(user), fields: { email: { stringValue: email }, ...flags } }, currentDocument: { exists: false },
+    update: { name: accountName(user), fields: { email: { stringValue: email } } }, currentDocument: { exists: false },
   };
 }
 
@@ -289,7 +376,7 @@ function updateState(user, change) {
     const pin = found.get(accountName(user))?.fields;
     const { result, login, writes = [] } = change({
       login: current && readLogin(current.fields),
-      account: pin ? { email: pin.email?.stringValue, existing: pin.existing?.booleanValue === true } : null,
+      account: pin ? { email: pin.email?.stringValue } : null,
       usage: found.get(usageName),
     });
     if (login) {
@@ -333,8 +420,8 @@ function loginFields({ authTime, email, codeHash, codeExpireAt, attempts, sends 
     codeExpireAt: timestamp(codeExpireAt),
     attempts: { integerValue: String(attempts) },
     sends: { arrayValue: { values: sends.map(sentAt => ({ integerValue: String(sentAt) })) } },
-    // After this the document no longer affects the hourly limit and can be deleted.
-    expireAt: timestamp(sends.at(-1) + sendWindow),
+    // After this the document no longer affects the send limits and can be deleted.
+    expireAt: timestamp(sends.at(-1) + sendHistory),
   };
 }
 
@@ -408,8 +495,11 @@ function newCode(key) {
 }
 
 function hashCode(key, user, code) {
-  return hmac(`hash:${user.uid}:${user.authTime}:${code}`, key)
-    .map(byte => (byte & 255).toString(16).padStart(2, "0")).join("");
+  return hex(hmac(`hash:${user.uid}:${user.authTime}:${code}`, key));
+}
+
+function hex(bytes) {
+  return bytes.map(byte => (byte & 255).toString(16).padStart(2, "0")).join("");
 }
 
 function hmac(message, key) {

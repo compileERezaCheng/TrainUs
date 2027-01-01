@@ -75,7 +75,7 @@
     <string name="login_code_hourly_limit">Pediste demasiados códigos. Espera antes de pedires outro.</string>
     <string name="login_code_daily_limit">Não conseguimos enviar mais códigos hoje. Tenta novamente amanhã.</string>
     <string name="login_code_service_error">Não foi possível confirmar o início de sessão. Tenta novamente.</string>
-    <string name="login_session_invalid">Esta sessão já não é válida. Termina a sessão e volta a entrar.</string>
+    <string name="login_session_invalid">A tua sessão terminou. Inicia sessão novamente. Os teus treinos continuam neste telemóvel.</string>
     <plurals name="login_code_wrong">
         <item quantity="one">Código errado. Tens mais %1$d tentativa.</item>
         <item quantity="other">Código errado. Tens mais %1$d tentativas.</item>

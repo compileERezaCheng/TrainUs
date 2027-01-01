@@ -3,7 +3,7 @@ const { randomUUID } = require("node:crypto");
 const { test } = require("node:test");
 const { deleteApp, initializeApp } = require("firebase-admin/app");
 const { getFirestore, Timestamp } = require("firebase-admin/firestore");
-const { runMfaScript, startMfaServer } = require("./mfa-server");
+const { localSigner, memoryCache, runMfaScript, startMfaServer } = require("./mfa-server");
 
 const projectId = "demo-trainus";
 const minute = 60_000;
@@ -22,18 +22,20 @@ const googleSignIn = ({ sub = randomUUID(), email, idToken }) => authRequest("si
   postBody: `providerId=google.com&id_token=${encodeURIComponent(JSON.stringify({ sub, email, email_verified: true }))}`,
 });
 
-async function updateAccount(localId, changes) {
+async function adminRequest(method, body) {
   const response = await fetch(
-    `http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts:update`, {
+    `http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts:${method}`, {
       method: "POST", headers: { Authorization: "Bearer owner", "Content-Type": "application/json" },
-      body: JSON.stringify({ localId, ...changes }),
+      body: JSON.stringify(body),
     });
   assert.equal(response.status, 200);
+  return response.json();
 }
 
-async function accountOf(idToken) {
-  return (await authRequest("lookup", { idToken })).users[0];
-}
+const updateAccount = (localId, changes) => adminRequest("update", { localId, ...changes });
+
+// Changing the email revokes the account's tokens, so they cannot be used for this.
+const accountOf = async idToken => (await adminRequest("lookup", { localId: [claimsOf(idToken).sub] })).users[0];
 
 const claimsOf = idToken => JSON.parse(Buffer.from(idToken.split(".")[1], "base64url"));
 const sessionId = idToken => {
@@ -189,6 +191,23 @@ test("sends wait a minute and stop at five per hour", async t => {
   assert.equal((await send()).ok, true);
 });
 
+test("an account cannot send more than ten codes in 24 hours", async t => {
+  const { age, emails, login, send } = await service(t);
+  for (let sent = 1; sent <= 10; sent++) {
+    assert.equal((await send()).ok, true);
+    await age(20 * minute);
+  }
+  const saved = await login.get();
+  assert.ok(saved.get("expireAt").toMillis() > Date.now() + 23 * 60 * minute);
+  // The first send was 200 minutes ago.
+  const capped = await send();
+  assert.equal(capped.error, "quota");
+  assert.ok(capped.retryAfter > 1239 * 60 && capped.retryAfter <= 1240 * 60);
+  assert.equal(emails.length, 10);
+  await age(1240 * minute);
+  assert.equal((await send()).ok, true);
+});
+
 test("later codes go to the first verified address after an email change", async t => {
   const { age, email, emails, idToken, lastCode, send, verify } = await service(t);
   await send();
@@ -330,7 +349,7 @@ test("pinning keeps the first email of existing accounts and never replaces a pi
   const changed = `attacker-${randomUUID()}@trainus.test`;
   await updateAccount(uid, { email: changed });
   await run("pinExistingAccounts");
-  assert.deepEqual((await db.doc(`mfaSessions/${uid}`).get()).data(), { email, existing: true });
+  assert.deepEqual((await db.doc(`mfaSessions/${uid}`).get()).data(), { email });
   assert.deepEqual((await db.doc(`mfaSessions/${verified.localId}`).get()).data(), { email: "first@trainus.test" });
   await send(unsignedToken({ ...claimsOf(idToken), email: changed }));
   assert.equal(emails[0].to, email);
@@ -357,7 +376,7 @@ test("pinning reads every page and skips accounts without an email", () => {
   assert.deepEqual(pinned, [["a", "a@x"], ["c", "c@x"]]);
 });
 
-test("new accounts cannot use the emails reserved for existing accounts", async t => {
+test("only accounts without a pinned email use the limited emails for new accounts", async t => {
   const quota = { ok: false, error: "quota" };
   const empty = await service(t, { mailQuota: 0 });
   await empty.run("pinExistingAccounts");
@@ -371,16 +390,18 @@ test("new accounts cannot use the emails reserved for existing accounts", async 
   assert.equal((await low.send()).ok, true);
   assert.equal((await low.usage.get()).exists, false);
 
-  // A first verification stores the email but does not give access to the reserve.
-  const verified = await service(t);
+  // A first verification also takes the account out of the limited part.
+  const verified = await service(t, { mailQuota: 51 });
   await verified.send();
   await verified.verify(verified.lastCode());
-  await verified.age(minute);
-  assert.equal((await verified.send()).ok, true);
-  assert.equal((await verified.usage.get()).get("count"), 2);
   await verified.usage.update({ count: 40 });
   await verified.age(minute);
-  assert.deepEqual(await verified.send(), quota);
+  assert.equal((await verified.send()).ok, true);
+  assert.equal((await verified.usage.get()).get("count"), 40);
+  // Older versions of pinExistingAccounts also wrote this field.
+  await verified.db.doc(`mfaSessions/${verified.uid}`).update({ existing: true });
+  await verified.age(minute);
+  assert.equal((await verified.send()).ok, true);
 
   const [first, second] = [await service(t), await service(t)];
   const day = new Date().toISOString().slice(0, 10);
@@ -414,17 +435,19 @@ test("rejects tokens that are not current password or Google sign-ins for this p
   }
   assert.equal(emails.length, 0);
 
-  // The emulator accepts unsigned tokens. Firestore answers 401 or 403 in production.
+  const signer = localSigner();
+  const signedToken = signer.sign(idToken);
   const answer = (status, action = "send") => {
     const requests = [];
-    const result = JSON.parse(runMfaScript(JSON.stringify({ action, idToken, code: "123456" }), {
+    const result = JSON.parse(runMfaScript(JSON.stringify({ action, idToken: signedToken, code: "123456" }), {
       fetch: (url, options) => {
+        if (url.includes("/jwk/")) return { status: 200, text: JSON.stringify({ keys: [signer.jwk] }) };
         requests.push(options.headers.Authorization);
         return { status, text: "{}" };
       },
       sendEmail: () => assert.fail("No email expected."),
     }));
-    assert.deepEqual(requests, [`Bearer ${idToken}`]);
+    assert.deepEqual(requests, [`Bearer ${signedToken}`]);
     return result;
   };
   for (const status of [401, 403]) {
@@ -432,4 +455,122 @@ test("rejects tokens that are not current password or Google sign-ins for this p
     assert.deepEqual(answer(status, "verify"), { ok: false, error: "invalid-token" });
   }
   assert.deepEqual(answer(503), { ok: false, error: "internal" });
+});
+
+function offlineService({ keys, uid = randomUUID(), provider = "password", googleId }) {
+  const requests = { keys: 0, other: 0 };
+  const cache = memoryCache();
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    aud: projectId, iss: `https://securetoken.google.com/${projectId}`, sub: uid, exp: now + 3600, auth_time: now,
+    email: "a@trainus.test", firebase: { sign_in_provider: provider, identities: { "google.com": [googleId] } },
+  };
+  // A 403 from Firestore ends the request, so "other" counts the tokens that got past the local checks.
+  const send = idToken => JSON.parse(runMfaScript(JSON.stringify({ action: "send", idToken }), {
+    cache, sendEmail: () => assert.fail("No email expected."),
+    fetch(url) {
+      if (!url.includes("/jwk/")) {
+        requests.other++;
+        return { status: 403, text: "{}" };
+      }
+      requests.keys++;
+      const found = keys();
+      return found ? { status: 200, text: JSON.stringify({ keys: found }), headers: { "cache-control": "max-age=20000" } }
+        : { status: 503, text: "" };
+    },
+  }));
+  return { cache, claims, requests, send };
+}
+
+test("forged tokens are refused without a request for each one", t => {
+  const signer = localSigner();
+  const { claims, requests, send } = offlineService({ keys: () => [signer.jwk] });
+  const valid = signer.sign(claims);
+  const [header, payload, signature] = valid.split(".");
+  const changed = Buffer.from(JSON.stringify({ ...claims, sub: "victim" })).toString("base64url");
+  const flipped = Buffer.from(signature, "base64url");
+  flipped[100] ^= 1;
+  const number = BigInt(`0x${Buffer.from(signature, "base64url").toString("hex")}`);
+  const modulus = BigInt(`0x${Buffer.from(signer.jwk.n, "base64url").toString("hex")}`);
+  const sized = value => Buffer.from(value.toString(16).padStart(512, "0"), "hex").toString("base64url");
+  const forged = {
+    "alg none": unsignedToken(claims),
+    "alg none with a signature": [Buffer.from('{"alg":"none","kid":"local"}').toString("base64url"), payload, signature].join("."),
+    "another algorithm": signer.sign(claims, { alg: "HS256" }),
+    "another key": localSigner().sign(claims),
+    "changed claims": [header, changed, signature].join("."),
+    "changed signature": [header, payload, flipped.toString("base64url")].join("."),
+    "short signature": [header, payload, signature.slice(0, 340)].join("."),
+    "long signature": [header, payload, Buffer.concat([Buffer.alloc(1), Buffer.from(signature, "base64url")]).toString("base64url")].join("."),
+    zero: [header, payload, sized(0n)].join("."), one: [header, payload, sized(1n)].join("."),
+    "signature not below the modulus": [header, payload, sized(modulus)].join("."),
+    "no key ID": signer.sign(claims, { kid: undefined }),
+    "inherited key ID": signer.sign(claims, { kid: "constructor" }),
+  };
+  if (number + modulus < 2n ** 2048n) forged["equivalent signature"] = [header, payload, sized(number + modulus)].join(".");
+  for (const [name, token] of Object.entries(forged)) {
+    assert.deepEqual(send(token), { ok: false, error: "invalid-token" }, name);
+  }
+  for (let i = 0; i < 20; i++) send(signer.sign(claims, { kid: randomUUID() }));
+  assert.deepEqual(requests, { keys: 1, other: 0 });
+  send(valid);
+  assert.deepEqual(requests, { keys: 1, other: 1 });
+});
+
+test("a rotated key is found after the cooldown and a failed key request is not repeated", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const [old, rotated] = [localSigner("old"), localSigner("rotated")];
+  let keys = null;
+  const { claims, requests, send } = offlineService({ keys: () => keys });
+  for (let i = 0; i < 3; i++) assert.equal(send(old.sign(claims)).error, "internal");
+  assert.deepEqual(requests, { keys: 1, other: 0 });
+
+  keys = [old.jwk];
+  t.mock.timers.tick(minute);
+  send(old.sign(claims));
+  assert.deepEqual(requests, { keys: 2, other: 1 });
+  keys = [old.jwk, rotated.jwk];
+  send(rotated.sign(claims));
+  assert.deepEqual(requests, { keys: 2, other: 1 });
+  t.mock.timers.tick(5 * minute);
+  send(rotated.sign(claims));
+  send(old.sign(claims));
+  assert.deepEqual(requests, { keys: 3, other: 3 });
+});
+
+test("keys dropped from the cache are fetched again, but not for each request", () => {
+  const signer = localSigner();
+  const { cache, claims, requests, send } = offlineService({ keys: () => [signer.jwk] });
+  const drop = () => cache.put("trainus.signingKeys", null, 1);
+  const valid = signer.sign(claims);
+  send(valid);
+  drop();
+  send(valid);
+  assert.deepEqual(requests, { keys: 2, other: 2 });
+  for (let i = 0; i < 2; i++) {
+    drop();
+    assert.equal(send(signer.sign(claims, { kid: randomUUID() })).error, "internal");
+  }
+  assert.deepEqual(requests, { keys: 2, other: 2 });
+});
+
+test("signed requests are limited per account, provider and linked Google account", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const signer = localSigner();
+  const { claims, requests, send } = offlineService({ keys: () => [signer.jwk], provider: "google.com", googleId: "intruder" });
+  const intruder = signer.sign(claims);
+  for (let i = 0; i < 30; i++) assert.equal(send(intruder).error, "invalid-token");
+  assert.equal(requests.other, 30);
+  assert.deepEqual(send(intruder), { ok: false, error: "quota", retryAfter: 3600 });
+  assert.equal(requests.other, 30);
+
+  const others = [
+    { ...claims, sub: randomUUID() },
+    { ...claims, firebase: { ...claims.firebase, identities: { "google.com": ["owner"] } } },
+    { ...claims, firebase: { ...claims.firebase, sign_in_provider: "password" } },
+  ];
+  for (const other of others) assert.equal(send(signer.sign(other)).error, "invalid-token");
+  assert.equal(requests.other, 33);
+  t.mock.timers.tick(60 * minute);
+  assert.equal(send(intruder).error, "invalid-token");
 });

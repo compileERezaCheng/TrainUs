@@ -174,7 +174,8 @@ test("clients cannot write server state or read anything but their own session",
     for (const path of [own, `${sessions}/1`, `mfaSessions/${user.uid}`, `loginCodes/${user.uid}`,
       "mfaUsage/newAccounts"]) {
       await assert.rejects(setDoc(doc(first.db, path), { verifiedAt: new Date() }), denied, path);
-      await assert.rejects(deleteDoc(doc(first.db, path)), denied, path);
+      if (!verified || path !== own) await assert.rejects(deleteDoc(doc(first.db, path)), denied, path);
+      await assert.rejects(deleteDoc(doc(second.db, path)), denied, path);
       if (path !== own) await assert.rejects(getDocFromServer(doc(first.db, path)), denied, path);
       await assert.rejects(getDocFromServer(doc(second.db, path)), denied, path);
     }
@@ -182,4 +183,43 @@ test("clients cannot write server state or read anything but their own session",
     await assert.rejects(getDocsFromServer(collection(first.db, "loginCodes")), denied);
     assert.equal((await adminDb.doc(own).get()).exists, verified);
   }
+});
+
+test("a session expires 90 days after it was verified", async t => {
+  const { auth, db } = client(t);
+  const { user: raw } = await createUserWithEmailAndPassword(auth, `${randomUUID()}@trainus.test`, password);
+  const user = await verifySession(raw);
+  const { claims } = await user.getIdTokenResult();
+  const path = `mfaSessions/${user.uid}/sessions/${claims.trainusSession}`;
+  const verifiedAt = age => admin(t).doc(path).set({ verifiedAt: new Date(Date.now() - age) });
+  const day = 24 * 60 * 60_000;
+  const settings = doc(db, "webAccounts", user.uid);
+
+  await verifiedAt(90 * day - 60_000);
+  await setDoc(settings, { bodyFigure: "MALE" });
+  assert.equal((await getDocFromServer(doc(db, path))).exists(), true);
+  await verifiedAt(90 * day + 60_000);
+  await assert.rejects(setDoc(settings, { bodyFigure: "FEMALE" }), denied);
+  await assert.rejects(getDocFromServer(settings), denied);
+  await assert.rejects(getDocFromServer(doc(db, path)), denied);
+  await deleteDoc(doc(db, path));
+  assert.equal((await getDocFromServer(doc(db, path))).exists(), false);
+});
+
+test("deleting a session ends only that one", async t => {
+  const email = `${randomUUID()}@trainus.test`;
+  const devices = [client(t), client(t)];
+  const users = [
+    await verifySession((await createUserWithEmailAndPassword(devices[0].auth, email, password)).user),
+    await verifySession((await signInWithEmailAndPassword(devices[1].auth, email, password)).user),
+  ];
+  const [first, second] = await Promise.all(users.map(async user =>
+    `mfaSessions/${user.uid}/sessions/${(await user.getIdTokenResult()).claims.trainusSession}`));
+  await assert.rejects(deleteDoc(doc(devices[0].db, second)), denied);
+  await deleteDoc(doc(devices[0].db, first));
+
+  const settings = ({ db }) => getDocFromServer(doc(db, "webAccounts", users[0].uid));
+  await assert.rejects(settings(devices[0]), denied);
+  await assert.doesNotReject(settings(devices[1]));
+  await assert.rejects(setDoc(doc(devices[0].db, first), { verifiedAt: new Date() }), denied);
 });

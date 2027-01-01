@@ -100,6 +100,7 @@ internal fun LoginCodeScreen(
     verification: LoginVerification,
     onVerified: () -> Unit,
     onGoogleMismatch: () -> Unit,
+    onSessionEnded: () -> Unit,
     onSkip: (() -> Unit)?,
 ) {
     var codeRequested by rememberSaveable(account.uid) { mutableStateOf(false) }
@@ -133,6 +134,8 @@ internal fun LoginCodeScreen(
         when {
             reply.verified -> onVerified()
             reply.error == "google-mismatch" -> onGoogleMismatch()
+            // Signing out would also take away the local workouts of a session that can skip the code.
+            reply.error == "invalid-token" && onSkip == null -> onSessionEnded()
             reply.error == null -> {
                 codeRequested = true
                 sentTo = reply.sentTo

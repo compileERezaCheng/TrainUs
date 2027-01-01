@@ -88,7 +88,11 @@ import kotlinx.coroutines.launch
 private enum class AuthAction { SUBMIT, GOOGLE, RESET }
 
 @Composable
-internal fun AuthScreen(googleMismatch: Boolean = false, onAuthenticated: (FirebaseUser, String?) -> Unit) {
+internal fun AuthScreen(
+    googleMismatch: Boolean = false,
+    sessionEnded: Boolean = false,
+    onAuthenticated: (FirebaseUser, String?) -> Unit,
+) {
     var creatingAccount by rememberSaveable { mutableStateOf(false) }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -98,7 +102,10 @@ internal fun AuthScreen(googleMismatch: Boolean = false, onAuthenticated: (Fireb
     var running by remember { mutableStateOf<AuthAction?>(null) }
     val pending = running != null
     val googleMismatchError = stringResource(R.string.auth_google_mismatch)
-    var errorMessage by remember { mutableStateOf(googleMismatchError.takeIf { googleMismatch }) }
+    val sessionEndedError = stringResource(R.string.login_session_invalid)
+    var errorMessage by remember {
+        mutableStateOf(if (googleMismatch) googleMismatchError else sessionEndedError.takeIf { sessionEnded })
+    }
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val auth = remember { FirebaseAuth.getInstance() }

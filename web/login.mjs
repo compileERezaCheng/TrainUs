@@ -14,6 +14,34 @@ export function sessionOf(user) {
   return { id, provider, key: user.uid + ":" + (id ?? claims.auth_time + "_" + provider) };
 }
 
+const sessionRef = (sdk, db, user) => sdk.doc(db, "mfaSessions", user.uid, "sessions", sessionOf(user).id);
+
+// False only when the server answers that the session was deleted or expired. Without an answer, this throws.
+export async function sessionActive(sdk, db, user) {
+  try {
+    return (await sdk.getDocFromServer(sessionRef(sdk, db, user))).exists();
+  } catch (error) {
+    if (error?.code === "permission-denied") return false;
+    throw error;
+  }
+}
+
+// Signing out must also work offline, where the delete never finishes.
+export async function revokeSession(sdk, db, user, timeout = 3000) {
+  let timer;
+  try {
+    if (!sessionOf(user).id) return;
+    await Promise.race([
+      sdk.deleteDoc(sessionRef(sdk, db, user)),
+      new Promise((resolve) => { timer = setTimeout(resolve, timeout); }),
+    ]);
+  } catch {
+    // The session still ends after 90 days.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function exchangeSession(sdk, auth, pending, token) {
   if (typeof token !== "string" || !token) throw new Error("Missing session token.");
   const removeGuard = sdk.beforeAuthStateChanged(auth, (user) => {
@@ -58,6 +86,7 @@ export function mfaMessage({ error, attemptsLeft, retryAfter }) {
 
 export function minutes(seconds) {
   const count = Math.max(1, Math.ceil(seconds / 60));
+  if (count > 120) return Math.ceil(count / 60) + " horas";
   return count + (count === 1 ? " minuto" : " minutos");
 }
 

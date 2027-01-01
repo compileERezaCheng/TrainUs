@@ -3,13 +3,13 @@ import {
   needsPulley, parseRepetitions, parseWeight, setsWithOtherPulley, stackWeight, tryPersist, workoutStorageKey,
 } from "./model.mjs";
 import {
-  BODY_FIGURES, MAX_WORKOUT_SETS, accountStore, editSteps, guestWorkoutsForAccount, mergeHistory, parseWorkspace, validNickname, withPendingEdit, workoutCanSync,
+  BODY_FIGURES, MAX_WORKOUT_SETS, accountStore, deleteWorkspace, editSteps, guestWorkoutsForAccount, localOnlyData, localOnlyWorkouts, mergeHistory, parseWorkspace, validNickname, withPendingEdit, workoutCanSync,
   workoutsForRanks,
 } from "./account-store.mjs";
 import { loadBodyRegions, muscleName, renderBodyFigure } from "./body-map.mjs";
 import { socialRoute, socialUi } from "./social-ui.mjs";
 import { ICONS } from "./icons.mjs";
-import { countdown, exchangeSession, mfaMessage, mfaRequest, MIN_PASSWORD, sessionOf, signInFailed, signInSucceeded, signInWait } from "./login.mjs";
+import { countdown, exchangeSession, mfaMessage, mfaRequest, MIN_PASSWORD, revokeSession, sessionActive, sessionOf, signInFailed, signInSucceeded, signInWait } from "./login.mjs";
 import { authEmulatorUrl, firebaseConfig, mfaUrl } from "./firebase-config.mjs";
 
 const view = document.getElementById("view");
@@ -84,6 +84,8 @@ let sessionCheck = 0;
 let observedSession = null;
 let signOutReason = "";
 let signOutConfirmed = false;
+// The local-only data that the sign-out message was about.
+let signOutData;
 let bodyRegions = null;
 let bodyRegionsIssue = false;
 let noticeTimer;
@@ -431,10 +433,11 @@ function connectSync() {
     initializeFigure: savedAccountWorkspace, readError: false, writeError: false, saving: false,
   };
   cloudSync = sync;
-  function failed() {
+  function failed(error) {
     if (sync !== cloudSync) return;
     sync.readError = true;
     updateSyncLabel();
+    recheckSession(error);
   }
   sync.stops.push(sync.store.watchHistory((history, online, invalidIds) => {
     if (sync !== cloudSync) return;
@@ -472,11 +475,12 @@ async function publishRanks(sync) {
   sync.published = published;
   try {
     if (!await sync.store.publishBody(state.bodyFigure, ranks)) sync.published = null;
-  } catch {
+  } catch (error) {
     sync.published = null;
     if (sync !== cloudSync) return;
     sync.writeError = true;
     updateSyncLabel();
+    recheckSession(error);
   }
 }
 
@@ -538,10 +542,13 @@ async function uploadPending() {
     nextState = { ...nextState, pendingProfileNick: null };
   }
   sync.saving = false;
-  sync.writeError = [workoutsResult, figureResult, profileResult, editResult].some((result) => result.status === "rejected");
+  const rejected = [workoutsResult, figureResult, profileResult, editResult].filter((result) => result.status === "rejected");
+  sync.writeError = rejected.length > 0;
   if (nextState !== state) receiveCloudState(nextState, ["treino", "historico", "corpo", "definicoes"]);
-  if (sync.writeError) updateSyncLabel();
-  else void uploadPending();
+  if (sync.writeError) {
+    updateSyncLabel();
+    for (const { reason } of rejected) recheckSession(reason);
+  } else void uploadPending();
 }
 
 function showAuthError(message) {
@@ -579,10 +586,8 @@ function resetWorkoutUi() {
   status.hidden = true;
 }
 
-// Includes the workout in progress, which is only stored in this browser.
 function unsyncedWorkouts(uid) {
-  return [...(state.active?.sets.length ? [state.active] : []),
-    ...state.history.filter((workout) => !cloudSync?.workoutIds.has(workout.id) || workout.id === pendingEdit(uid)?.workout.id)];
+  return localOnlyWorkouts(state, cloudSync?.workoutIds, pendingEdit(uid)?.workout.id);
 }
 
 function loadAccountState(uid) {
@@ -610,10 +615,10 @@ function closeAccount(keepData = false) {
   sessionCheck += 1;
   const uid = currentUid ?? pendingUser?.uid;
   if (uid && !currentUid) loadWorkspace(uid);
-  // A session can also end without the user asking. Workouts that only exist here are kept in that case.
-  if (uid && !keepData && (signOutConfirmed || !(storageIssue || unsyncedWorkouts(uid).length))) {
-    writeItem(workoutStorageKey(uid), null);
-    writeItem(editKey(uid), null);
+  // A session can also end without the user asking. Data that only exists here is kept in that case.
+  if (uid && !keepData && storage && !deleteWorkspace(storage, workoutStorageKey(uid), editKey(uid), cloudSync?.workoutIds,
+    signOutConfirmed ? signOutData : undefined) && signOutConfirmed) {
+    signOutReason = "Os dados mudaram noutro separador, por isso não foram apagados. Volta a vê-los quando iniciares sessão.";
   }
   writeItem(VERIFIED_KEY, null);
   writeItem(CODE_KEY, null);
@@ -664,10 +669,9 @@ async function checkSession(user) {
     const { id, provider } = sessionOf(user);
     if (provider === "password" || provider === "google.com") return await sendCode(user, check);
     if (!id) return await endSession(mfaMessage({ error: "invalid-token" }));
-    const session = await firestoreSdk.getDocFromServer(
-      firestoreSdk.doc(firestore, "mfaSessions", user.uid, "sessions", id));
+    const active = await sessionActive(firestoreSdk, firestore, user);
     if (check !== sessionCheck) return;
-    if (!session.exists()) await endSession(mfaMessage({ error: "invalid-token" }));
+    if (!active) await endSession("A tua sessão terminou. Inicia sessão novamente. Os treinos por sincronizar continuam guardados neste navegador.");
     else if (!opened) await completeSignIn(user, check);
   } catch {
     if (check !== sessionCheck || opened) return;
@@ -675,6 +679,11 @@ async function checkSession(user) {
     authCheckFailed = true;
     updateAuthControls();
   }
+}
+
+// A session can expire or be deleted while the app is open. Other refused requests leave it open.
+function recheckSession(error) {
+  if (error?.code === "permission-denied" && currentUser) void checkSession(currentUser);
 }
 
 async function completeSignIn(user, check) {
@@ -696,6 +705,8 @@ async function requestMfa(user, action, code) {
 }
 
 async function endSession(reason) {
+  // The user is already signing out, which also deletes the session.
+  if (signOutConfirmed) return;
   signOutReason = reason;
   await authSdk.signOut(auth);
 }
@@ -832,8 +843,13 @@ async function resetPassword(email) {
 }
 
 function updateSignOutMessage() {
-  const pending = unsyncedWorkouts(currentUid ?? pendingUser?.uid).length;
+  const uid = currentUid ?? pendingUser?.uid;
+  const pending = unsyncedWorkouts(uid).length;
   const unreadable = storage && storageIssue;
+  signOutData = {
+    data: localOnlyData(state, readItem(editKey(uid)), cloudSync?.workoutIds),
+    unreadable: unreadable ? readItem(workoutStorageKey(uid)) : undefined,
+  };
   const erased = " Ao terminares sessão, os dados deste navegador são apagados e ";
   const message = !pending && !unreadable
     ? "Os treinos guardados na tua conta não são apagados. Voltas a vê-los quando iniciares sessão."
@@ -854,6 +870,7 @@ async function signOut() {
   authBusyAction = "sign-out";
   signOutConfirmed = true;
   render();
+  await revokeSession(firestoreSdk, firestore, currentUser ?? pendingUser);
   try {
     await authSdk.signOut(auth);
   } catch {
@@ -1405,7 +1422,7 @@ function render() {
   const socialPage = socialRoute(location.hash) ||
     (current === "grupos" ? { page: "grupos" } : null);
   if (socialPage) {
-    social ??= socialUi(view, { db: firestore, sdk: firestoreSdk, user: currentUser, escape: escapeHtml, notice: showNotice });
+    social ??= socialUi(view, { db: firestore, sdk: firestoreSdk, user: currentUser, escape: escapeHtml, notice: showNotice, denied: recheckSession });
     social.show(location.hash, socialPage);
     return;
   }

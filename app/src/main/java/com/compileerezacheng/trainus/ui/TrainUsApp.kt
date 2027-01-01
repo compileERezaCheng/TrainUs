@@ -39,6 +39,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.compileerezacheng.trainus.R
 import com.compileerezacheng.trainus.AppNotificationRoute
 import com.compileerezacheng.trainus.NotificationCenter
@@ -105,6 +108,7 @@ internal fun TrainUsApp(
     var signupDraftUid by rememberSaveable { mutableStateOf<String?>(null) }
     var signupDraftNick by rememberSaveable { mutableStateOf<String?>(null) }
     var googleMismatch by rememberSaveable { mutableStateOf(false) }
+    var sessionEnded by rememberSaveable { mutableStateOf(false) }
     // A new sign-in needs the code. A session that was open before the update can go back to its local workouts.
     var confirmingLogin by rememberSaveable { mutableStateOf(false) }
     val account = currentUser
@@ -115,9 +119,10 @@ internal fun TrainUsApp(
         }
     }
     if (account == null) {
-        AuthScreen(googleMismatch) { user, nick ->
+        AuthScreen(googleMismatch, sessionEnded) { user, nick ->
             VerifiedLogin.signedOut(context)
             googleMismatch = false
+            sessionEnded = false
             confirmingLogin = true
             signupDraftUid = user.uid.takeIf { nick != null }
             signupDraftNick = nick
@@ -144,15 +149,25 @@ internal fun TrainUsApp(
         val mayWait = remember(account.uid) { VerifiedLogin.mayWait(context, account.uid) }
         val needsCode = !verified && (confirmingLogin || !mayWait)
         val loginState = rememberSaveableStateHolder()
-        LaunchedEffect(account.uid, needsCode) {
+        // The workouts on this device are kept, as in any other sign-out.
+        fun endSession() {
+            if (SocialPush.signOut(context)) sessionEnded = true
+        }
+        var accessDenied by remember(account.uid) { mutableStateOf(false) }
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        // Checks again when the app is reopened, or when Firestore refuses a read while it is open.
+        LaunchedEffect(account.uid, needsCode, accessDenied) {
             if (needsCode) return@LaunchedEffect
-            try {
-                val current = verification.isVerified(account) || verification.confirmGoogle(account)
-                if (current != verified) updateVerified(current)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                Log.w("TrainUsApp", "Could not check the session: ${failure.javaClass.simpleName}")
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                try {
+                    val current = verification.isVerified(account) || verification.confirmGoogle(account)
+                    if (!current && verification.hasEnded(account)) endSession()
+                    else if (current != verified) updateVerified(current)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    Log.w("TrainUsApp", "Could not check the session: ${failure.javaClass.simpleName}")
+                }
             }
         }
         if (needsCode) {
@@ -168,6 +183,7 @@ internal fun TrainUsApp(
                         googleMismatch = true
                         SocialPush.signOut(context)
                     },
+                    onSessionEnded = ::endSession,
                     onSkip = if (mayWait) ({ confirmingLogin = false }) else null,
                 )
             }
@@ -192,7 +208,10 @@ internal fun TrainUsApp(
         var retryProfile by remember(account.uid) { mutableStateOf(0) }
         LaunchedEffect(account.uid, retryProfile) {
             try {
-                social.observeProfile(account.uid).collect { profileState = it }
+                social.observeProfile(account.uid).collect {
+                    profileState = it
+                    accessDenied = (it as? ProfileLoadState.Unavailable)?.accessDenied == true
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {

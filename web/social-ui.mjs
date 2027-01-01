@@ -25,7 +25,7 @@ function messageStamp(timestamp, timeZone, date) {
   catch { return new Intl.DateTimeFormat("pt-PT", options).format(millis); }
 }
 
-export function socialUi(root, { db, sdk, user, escape: e, notice }) {
+export function socialUi(root, { db, sdk, user, escape: e, notice, denied }) {
   const store = socialStore(db, sdk, user.uid);
   const life = new AbortController();
   let stops = [];
@@ -266,6 +266,7 @@ export function socialUi(root, { db, sdk, user, escape: e, notice }) {
   }
 
   function loadError(error) {
+    denied?.(error);
     notice(error?.code ? "Não foi possível carregar estes dados. Verifica a ligação e as permissões." : error?.message || "Não foi possível concluir.");
   }
 

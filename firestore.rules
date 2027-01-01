@@ -5,18 +5,27 @@ service cloud.firestore {
       return request.auth.token.firebase.sign_in_provider == 'custom'
         && request.auth.token.get('trainusSession', '').matches('^[a-f0-9]{32}$');
     }
+    function currentSession(session) {
+      return request.time < session.data.verifiedAt + duration.value(90, 'd');
+    }
     function verifiedSession() {
       return customSession()
-        && exists(/databases/$(database)/documents/mfaSessions/$(request.auth.uid)/sessions/$(request.auth.token.trainusSession));
+        && currentSession(get(/databases/$(database)/documents/mfaSessions/$(request.auth.uid)/sessions/$(request.auth.token.trainusSession)));
     }
     // Every sign-in needs a session verified by apps-script-auth, including Google. The token cannot show
     // whether a linked Google account belongs to the owner of the account's email.
     function signedIn() { return request.auth != null && verifiedSession(); }
-    // Only apps-script-auth writes this document, and it also uses this read to check ID tokens.
+    // Only apps-script-auth creates this document, and it also uses this read to check ID tokens. Clients delete
+    // their own when signing out. A denied read tells them that it expired, without trusting the device clock.
     // mfaSessions/{uid}, loginCodes and mfaUsage match no rule, so clients cannot access them.
     match /mfaSessions/{uid}/sessions/{session} {
+      function ownSession() {
+        return request.auth != null && request.auth.uid == uid && customSession()
+          && session == request.auth.token.trainusSession;
+      }
+      allow delete: if ownSession();
       allow get: if request.auth != null && request.auth.uid == uid && (
-        (customSession() && session == request.auth.token.trainusSession) ||
+        (ownSession() && (resource == null || currentSession(resource))) ||
         (request.auth.token.firebase.sign_in_provider in ['password', 'google.com']
           && session == string(request.auth.token.auth_time) + '_' + request.auth.token.firebase.sign_in_provider)
       );

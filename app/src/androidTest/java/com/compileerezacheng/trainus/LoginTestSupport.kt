@@ -5,6 +5,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,11 +15,14 @@ import org.json.JSONObject
 private const val DOCUMENTS = "projects/demo-trainus/databases/(default)/documents"
 
 /** The Auth emulator accepts a JSON payload in place of a signed custom token. */
-internal suspend fun FirebaseUser.verifySession(auth: FirebaseAuth = FirebaseAuth.getInstance()) {
+internal suspend fun FirebaseUser.verifySession(
+    auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    verifiedAt: Instant = Instant.now(),
+) {
     check(BuildConfig.FIREBASE_USE_EMULATORS && auth.currentUser?.uid == uid)
     val session = UUID.randomUUID().toString().replace("-", "")
-    val verifiedAt = JSONObject().put("timestampValue", "2026-01-01T00:00:00Z")
-    adminWrite("mfaSessions/$uid/sessions/$session", JSONObject().put("verifiedAt", verifiedAt))
+    val timestamp = JSONObject().put("timestampValue", verifiedAt.toString())
+    adminWrite("mfaSessions/$uid/sessions/$session", JSONObject().put("verifiedAt", timestamp))
     val token = JSONObject().put("uid", uid).put("claims", JSONObject().put("trainusSession", session))
     auth.signInWithCustomToken(token.toString()).awaitResult()
 }

@@ -75,7 +75,7 @@
     <string name="login_code_hourly_limit">You have requested too many codes. Wait before requesting another.</string>
     <string name="login_code_daily_limit">We cannot send more codes today. Try again tomorrow.</string>
     <string name="login_code_service_error">Could not confirm your sign-in. Try again.</string>
-    <string name="login_session_invalid">This session is no longer valid. Sign out and sign in again.</string>
+    <string name="login_session_invalid">Your session has ended. Sign in again. Your workouts are still on this phone.</string>
     <plurals name="login_code_wrong">
         <item quantity="one">Wrong code. You have %1$d attempt left.</item>
         <item quantity="other">Wrong code. You have %1$d attempts left.</item>

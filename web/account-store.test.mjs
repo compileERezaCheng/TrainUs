@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountStore, editSteps, guestWorkoutsForAccount, mergeHistory, parseWorkspace, validNickname, withPendingEdit, workoutsForRanks } from "./account-store.mjs";
+import { accountStore, deleteWorkspace, editSteps, guestWorkoutsForAccount, localOnlyData, localOnlyWorkouts, mergeHistory, parseWorkspace, validNickname, withPendingEdit, workoutsForRanks } from "./account-store.mjs";
 import { CATALOG } from "./model.mjs";
 
 const exerciseId = CATALOG[0].id;
@@ -8,6 +8,51 @@ const workout = (id, day, weightKg = 20) => ({
   id, exerciseId, startedAt: "2026-12-0" + day + "T10:00:00.000Z",
   completedAt: "2026-12-0" + day + "T11:00:00.000Z",
   sets: [{ id: id + "-set", exerciseId, weightKg, repetitions: 8 }],
+});
+
+test("the sign-out warning counts the workouts that are not in the account", () => {
+  const [active, synced, unsynced, edited] = [workout("draft", 4), workout("synced", 3), workout("unsynced", 2), workout("edited", 1)];
+  const history = [synced, unsynced, edited];
+  assert.deepEqual(localOnlyWorkouts({ active, history }, new Set(["synced", "edited"]), "edited"), [active, unsynced, edited]);
+  assert.deepEqual(localOnlyWorkouts({ active: null, history }, undefined, undefined), history);
+  assert.deepEqual(localOnlyWorkouts({ active: null, history: [synced] }, new Set(["synced"]), undefined), []);
+});
+
+test("signing out never deletes what another tab stored after the user confirmed", () => {
+  const items = new Map();
+  const storage = { getItem: (key) => items.get(key) ?? null, removeItem: (key) => items.delete(key) };
+  const synced = new Set(["synced"]);
+  const workspace = (changes) => ({ version: 1, active: null, history: [workout("synced", 1)], bodySide: "FRONT",
+    bodyFigure: "MALE", bodyFigurePending: false, selectedMuscle: "CHEST", selectedWorkoutId: null, ...changes });
+  const end = (stored, confirmed, edit) => {
+    items.clear();
+    items.set("w", typeof stored === "string" ? stored : JSON.stringify(stored));
+    if (edit) items.set("w.edit", edit);
+    const deleted = deleteWorkspace(storage, "w", "w.edit", synced, confirmed);
+    assert.equal(items.size, deleted ? 0 : edit ? 2 : 1);
+    return deleted;
+  };
+  const shown = (state, edit = null) => ({ data: localOnlyData(state, edit, synced) });
+  const draft = workspace({ active: workout("draft", 2) });
+  const moreSets = workspace({ active: { ...draft.active, sets: [...draft.active.sets, { ...draft.active.sets[0], id: "b" }] } });
+  const unsynced = workspace({ history: [workout("new", 3), workout("synced", 1)] });
+
+  // Confirmed by the user.
+  assert.equal(end(workspace(), shown(workspace())), true);
+  assert.equal(end(draft, shown(draft)), true);
+  assert.equal(end(unsynced, shown(unsynced, "edit"), "edit"), true);
+  assert.equal(end("broken", { data: [], unreadable: "broken" }), true);
+  assert.equal(end("broken", { ...shown({ history: [] }, "edit"), unreadable: "broken" }, "edit"), true);
+  // Changed in another tab since then.
+  assert.equal(end(draft, shown(workspace())), false);
+  assert.equal(end(moreSets, shown(draft)), false);
+  assert.equal(end(unsynced, shown(workspace())), false);
+  assert.equal(end(workspace(), shown(workspace()), "edit"), false);
+  assert.equal(end(draft, { data: [], unreadable: "broken" }), false);
+  assert.equal(end("broken", { data: [], unreadable: "broken" }, "edit"), false);
+  // The session ended without the user asking.
+  assert.equal(end(workspace()), true);
+  for (const stored of [draft, unsynced, workspace({ bodyFigurePending: true }), "broken"]) assert.equal(end(stored), false);
 });
 
 test("reads the previous account storage format and keeps both draft and history", () => {
