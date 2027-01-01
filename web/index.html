@@ -24,17 +24,23 @@
       <form id="auth-form" class="auth-form" hidden>
         <fieldset id="auth-credentials" class="auth-fields">
           <label for="auth-email">E-mail<input id="auth-email" name="email" type="email" autocomplete="username" required></label>
-          <label id="auth-password-field" for="auth-password">Palavra-passe<input id="auth-password" name="password" type="password" autocomplete="current-password" required></label>
+          <div id="auth-password-field">
+            <label for="auth-password">Palavra-passe</label>
+            <div class="auth-password">
+              <input id="auth-password" name="password" type="password" autocomplete="current-password" required>
+              <button id="auth-password-toggle" type="button"></button>
+            </div>
+          </div>
         </fieldset>
         <fieldset id="auth-register-fields" class="auth-fields" disabled hidden>
           <label for="auth-nick">Nick<input id="auth-nick" name="nick" autocomplete="nickname" maxlength="40" required></label>
-          <label for="auth-body-figure">Figura do corpo
-            <select id="auth-body-figure" name="bodyFigure" required>
-              <option value="">Escolhe uma figura</option>
-              <option value="MALE">Masculina</option>
-              <option value="FEMALE">Feminina</option>
-            </select>
-          </label>
+          <div class="auth-figure" role="radiogroup" aria-labelledby="auth-figure-label">
+            <span id="auth-figure-label">Figura do corpo</span>
+            <div class="auth-figure-options">
+              <label><input name="bodyFigure" type="radio" value="MALE" required><span>Masculina</span></label>
+              <label><input name="bodyFigure" type="radio" value="FEMALE" required><span>Feminina</span></label>
+            </div>
+          </div>
         </fieldset>
         <fieldset id="auth-code-fields" class="auth-fields" disabled hidden>
           <label for="auth-code">Código de 6 dígitos<input id="auth-code" name="code" inputmode="numeric" autocomplete="one-time-code" required></label>

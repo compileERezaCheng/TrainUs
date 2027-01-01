@@ -84,6 +84,8 @@
     <string name="nick_format">Usa entre 1 e 40 caracteres, sem espaços.</string>
     <string name="email">E-mail</string>
     <string name="password">Palavra-passe</string>
+    <string name="show_password">Mostrar palavra-passe</string>
+    <string name="hide_password">Ocultar palavra-passe</string>
     <string name="go_to_sign_in">Já tenho conta</string>
     <string name="go_to_create_account">Criar conta nova</string>
     <string name="profile_setup_title">Completa o teu perfil</string>

@@ -94,7 +94,7 @@ const exerciseImages = [...CATALOG.map((exercise) => exercise.image), ...PULLEY_
 for (const name of exerciseImages) await copyFile(path.join(webDir, "assets", name), path.join(outputDir, "assets", name));
 const artwork = [...anatomy, ...exerciseImages];
 
-const iconNames = ["workout", "history", "body", "settings", "groups", "friends", "profile", "ranks", "medal", "diamond", "platinum", "rank_empty"];
+const iconNames = ["workout", "history", "body", "settings", "groups", "friends", "profile", "ranks", "visibility", "visibility_off", "medal", "diamond", "platinum", "rank_empty"];
 const icons = {};
 for (const name of iconNames) {
   const xml = await readFile(path.join(androidVectors, "ic_" + name + ".xml"), "utf8");

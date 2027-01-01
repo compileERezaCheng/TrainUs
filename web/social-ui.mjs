@@ -57,7 +57,9 @@ export function socialUi(root, { db, sdk, user, escape: e, notice }) {
     fields + '<button class="primary" type="submit">' + e(label) + '</button></form>';
   const input = (label, name, value = "", extra = "") => '<label>' + e(label) + '<input name="' + e(name) +
     '" value="' + e(value) + '" required ' + extra + '></label>';
-  const upload = '<label>Nova foto<input name="photo" type="file" accept="image/*"></label>';
+  const upload = (url, name) => '<label class="photo-field">' + photo(url, name) +
+    '<span class="photo-field-text"><strong>Escolher foto</strong><small>' + (url ? "Substitui a foto atual" : "Ainda sem foto") + '</small></span>' +
+    '<input name="photo" type="file" accept="image/*" aria-label="Escolher foto"></label>';
   const empty = (text) => '<p class="muted">' + e(text) + '</p>';
   const person = (id) => model.people[id] ?? { id, nick: id };
 
@@ -137,7 +139,7 @@ export function socialUi(root, { db, sdk, user, escape: e, notice }) {
     const details = groupUrl(group.id, "/detalhes");
     if (subpage === "editar") {
       return backHeading("Editar grupo", details, "Voltar \u00e0s informa\u00e7\u00f5es do grupo") + '<div class="panel social-card">' +
-        (admin ? form("edit-group", input("Nome", "name", group.name, 'maxlength="60"') + upload, "Guardar")
+        (admin ? form("edit-group", input("Nome", "name", group.name, 'maxlength="60"') + upload(group.photo, group.name), "Guardar")
           : empty("A edição é reservada aos responsáveis.")) + '</div>';
     }
     if (subpage === "detalhes") {
@@ -198,7 +200,7 @@ export function socialUi(root, { db, sdk, user, escape: e, notice }) {
     const profile = model.profile;
     if (edit) return backHeading("Editar perfil", "#perfil", "Voltar ao perfil") + '<div class="panel social-card">' +
       (model.loading ? empty("A carregar perfil…") : form("edit-profile",
-        input("Nick", "nick", profile?.nick ?? user.displayName ?? "", 'maxlength="40"') + upload +
+        input("Nick", "nick", profile?.nick ?? user.displayName ?? "", 'maxlength="40"') + upload(profile?.photo, profile?.nick) +
         '<label class="social-check"><input name="public" type="checkbox" ' +
         (profile?.bodyPublic ? 'checked' : '') + '> Tornar os meus ranks públicos</label>', "Guardar")) + '</div>';
     if (current.route.subpage === "comparar") return comparisonPage();
@@ -427,6 +429,19 @@ export function socialUi(root, { db, sdk, user, escape: e, notice }) {
     if (current && event.target.name === "message") model.draft = event.target.value;
     if (current && event.target.name === "term") model.term = event.target.value;
   }, { signal: life.signal });
+
+  root.addEventListener("change", (event) => {
+    const file = event.target.name === "photo" && event.target.files[0];
+    if (!file) return;
+    const field = event.target.closest(".photo-field");
+    const preview = document.createElement("img");
+    preview.className = "social-avatar";
+    preview.alt = "";
+    preview.onload = preview.onerror = () => URL.revokeObjectURL(preview.src);
+    preview.src = URL.createObjectURL(file);
+    field.querySelector(".social-avatar").replaceWith(preview);
+    field.querySelector("small").textContent = file.name;
+  });
 
   root.addEventListener("submit", (event) => {
     const action = event.target.dataset.socialForm;

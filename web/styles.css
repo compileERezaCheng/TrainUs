@@ -72,6 +72,11 @@ h1,h2,h3,p{margin:0}h1{font-size:clamp(1.75rem,3vw,2.5rem);line-height:1.12;lett
 .auth-icon{display:block;width:3rem;height:3rem}.auth-form,.auth-fields{display:grid;gap:clamp(.4rem,1.2dvh,.7rem)}.auth-fields{min-width:0;margin:0;padding:0;border:0}
 .auth-form label{display:grid;gap:.22rem;font-size:.9rem;font-weight:660}
 .auth-form input,.auth-form select{width:100%;min-width:0;min-height:2.65rem;padding:.45rem .65rem;border:1px solid #4b4951;border-radius:.7rem;background:var(--bg)}
+.auth-password{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4rem;margin-top:.22rem}.auth-password button{display:grid;place-items:center;width:2.75rem;padding:0;border:1px solid #4b4951;border-radius:.7rem;background:var(--bg);color:var(--muted)}.auth-password button .icon{width:1.3rem;height:1.3rem;fill:currentColor}
+.auth-figure{display:grid;gap:.22rem;font-size:.9rem;font-weight:660}.auth-figure-options{display:grid;grid-template-columns:1fr 1fr;gap:.25rem;padding:.25rem;border:1px solid #4b4951;border-radius:.7rem;background:var(--bg)}
+.auth-figure-options label{position:relative;display:block}.auth-form .auth-figure-options input{position:absolute;inset:0;height:100%;min-height:0;margin:0;opacity:0;cursor:pointer}
+.auth-figure-options span{display:grid;place-items:center;min-height:2.3rem;border-radius:.5rem;color:var(--muted)}.auth-figure-options input:checked+span{color:var(--primary);background:var(--primary-container)}
+.auth-figure-options input:focus-visible+span{outline:3px solid var(--primary);outline-offset:1px}
 .auth-form .auth-remember{min-height:2.75rem;display:flex;align-items:center;gap:.55rem;font-weight:500}.auth-form .auth-remember input{width:1.15rem;min-height:1.15rem;margin:0;accent-color:var(--primary)}
 .auth-google{display:flex;align-items:center;justify-content:center;gap:.6rem}.auth-google svg{width:1.15rem;height:1.15rem;flex:none}
 .auth-link{min-height:2.75rem;justify-self:center;padding:.3rem .6rem;border:0;background:transparent;color:var(--primary);font-size:.9rem;font-weight:650}#auth-code{font-size:1.3rem;letter-spacing:.3em;font-variant-numeric:tabular-nums}
@@ -153,6 +158,13 @@ h1,h2,h3,p{margin:0}h1{font-size:clamp(1.75rem,3vw,2.5rem);line-height:1.12;lett
 .social-list{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain}
 .social-form{display:grid;gap:.55rem}.social-form label{display:grid;gap:.2rem;color:var(--muted);font-size:.88rem}
 .social-form input:not([type=checkbox]),.chat-compose input{width:100%;min-width:0;min-height:2.45rem;padding:.4rem .55rem;border:1px solid var(--outline);border-radius:.65rem;background:var(--bg);color:var(--text);font-size:1rem}
+.social-form .photo-field{position:relative;display:flex;align-items:center;gap:.7rem;padding:.55rem .65rem;border:1px solid var(--outline);border-radius:.65rem;background:var(--bg);cursor:pointer}
+.social-form .photo-field input[type=file]{position:absolute;inset:0;width:100%;height:100%;min-height:0;padding:0;opacity:0;cursor:pointer}
+.photo-field:has(input:focus-visible){outline:3px solid var(--primary);outline-offset:3px}.photo-field .social-avatar{width:3rem;height:3rem}
+.photo-field-text{min-width:0;display:grid;gap:.1rem}.photo-field strong{color:var(--primary)}.photo-field small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.auth-remember input[type=checkbox],.social-check input[type=checkbox]{flex:none;display:grid;place-items:center;margin:0;padding:0;appearance:none;border:1px solid #77727f;border-radius:.3rem;background:var(--bg);cursor:pointer}
+.auth-remember input[type=checkbox]:checked,.social-check input[type=checkbox]:checked{border-color:var(--primary);background:var(--primary)}
+.auth-remember input[type=checkbox]:checked::after,.social-check input[type=checkbox]:checked::after{content:"";width:.3rem;height:.6rem;margin-top:-.12rem;border:solid #21193a;border-width:0 .15rem .15rem 0;transform:rotate(45deg)}
 .social-form .social-check{display:flex;flex-direction:row;align-items:center;gap:.35rem}.social-check input{width:1.05rem;height:1.05rem}
 .social-search .social-form{grid-template-columns:minmax(0,1fr) auto;align-items:end}
 .social-list>.muted{padding:.35rem 0}.social-list h2{margin-block:.35rem}

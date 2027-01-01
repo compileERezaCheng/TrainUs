@@ -22,9 +22,10 @@ const authForm = document.getElementById("auth-form");
 const authEmail = document.getElementById("auth-email");
 const authPassword = document.getElementById("auth-password");
 const authNickname = document.getElementById("auth-nick");
-const authBodyFigure = document.getElementById("auth-body-figure");
+const authBodyFigure = authForm.elements.bodyFigure;
 const authRegisterFields = document.getElementById("auth-register-fields");
 const authCredentials = document.getElementById("auth-credentials");
+const authPasswordToggle = document.getElementById("auth-password-toggle");
 const authPasswordField = document.getElementById("auth-password-field");
 const authCodeFields = document.getElementById("auth-code-fields");
 const authCode = document.getElementById("auth-code");
@@ -351,11 +352,20 @@ function updateAuthControls() {
   updateSyncLabel();
 }
 
+function showPassword(visible) {
+  authPassword.type = visible ? "text" : "password";
+  authPasswordToggle.innerHTML = svgIcon(visible ? "visibility_off" : "visibility");
+  const label = visible ? "Ocultar palavra-passe" : "Mostrar palavra-passe";
+  authPasswordToggle.setAttribute("aria-label", label);
+  authPasswordToggle.title = label;
+}
+
 function setAuthMode(mode, note = "") {
   authMode = mode;
   authNote = note;
   authCheckFailed = false;
   authPassword.value = "";
+  showPassword(false);
   authCode.value = "";
   showAuthError("");
   render();
@@ -1658,8 +1668,10 @@ authForm.addEventListener("input", () => {
   if (authMode === "sign-in") updateAuthControls();
 });
 
+authPasswordToggle.addEventListener("click", () => showPassword(authPassword.type === "password"));
 authForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  showPassword(false);
   if (!auth || authBusyAction || authSubmit.disabled) return;
   if (authMode === "code") {
     void submitCode();
@@ -1682,7 +1694,7 @@ authForm.addEventListener("submit", (event) => {
   if (["register", "profile"].includes(authMode)) {
     if (!validNickname(nick) || !BODY_FIGURES.includes(figure)) {
       showAuthError(!validNickname(nick) ? "Escolhe um nick de até 40 caracteres, sem espaços." : "Escolhe a figura do corpo.");
-      (validNickname(nick) ? authBodyFigure : authNickname).focus();
+      (validNickname(nick) ? authBodyFigure[0] : authNickname).focus();
       return;
     }
     pendingSignup = { nick, figure };
