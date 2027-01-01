@@ -42,7 +42,8 @@ O serviço, as regras e as novas versões das apps dependem uns dos outros. Publ
 1. Instala o serviço e põe o URL no `.env`.
 2. Prepara o início de sessão com Google:
    - ativa **Google** em **Authentication → Sign-in method**;
-   - regista na app Android, nas definições do projeto Firebase, o SHA-1 da chave que assina o APK. O `release` usa `~/.android/debug.keystore`, e `.\gradlew.bat :app:signingReport` mostra o valor;
+   - regista na app Android, nas definições do projeto Firebase, o SHA-1 da chave que assina o APK. O `release` usa a chave indicada por `trainusKeystore` e `trainusKeystorePassword` em `~/.gradle/gradle.properties`, e `.\gradlew.bat :app:signingReport` mostra o valor;
+   - adiciona o mesmo SHA-1 às restrições da chave de API Android, em **Google Cloud → APIs e serviços → Credenciais**. Sem isso, a app não consegue iniciar sessão;
    - põe o ID de cliente Web em `TRAINUS_GOOGLE_WEB_CLIENT_ID` no `.env`.
 3. Compila a WebApp e o APK. Distribui só o APK `release`, nunca o `debug`:
 

@@ -48,6 +48,18 @@ android {
             .orElse((firebaseProjectId != demoProject).toString()).get().toBooleanStrict().toString())
     }
 
+    signingConfigs {
+        // Set in ~/.gradle/gradle.properties, outside the repository.
+        providers.gradleProperty("trainusKeystore").orNull?.let { keystore ->
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = providers.gradleProperty("trainusKeystorePassword").get()
+                keyAlias = "trainus"
+                keyPassword = storePassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             if (debugUsesEmulators) {
@@ -61,11 +73,11 @@ android {
             }
         }
         // APK to distribute: .\gradlew.bat :app:assembleRelease
-        // It keeps the key of the APKs already installed (~/.android/debug.keystore), so it updates them
-        // without losing the local workouts. Android rejects the update if the key changes.
+        // Android rejects an update signed with another key, and reinstalling loses the local workouts, so keep
+        // a backup of the key. Without it, the APK is unsigned and cannot be installed.
         release {
             isDebuggable = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
             buildConfigField("boolean", "FIREBASE_USE_EMULATORS", "false")
             optimization {
                 enable = false
